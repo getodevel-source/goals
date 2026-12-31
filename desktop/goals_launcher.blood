@@ -1,0 +1,99 @@
+namespace pumpum.launcher
+
+// Goals desktop launcher (Blood): ensures the local Blood server is running (starts it hidden
+// if not), waits for the port to answer and opens the app in an Edge/Chrome app window.
+
+const SERVER_PORT: u16 = 8787
+const SERVER_EXE: str = "goals.exe"
+const SERVER_URL: str = "http://127.0.0.1:8787"
+
+priv fn is_server_up() -> bool needs { std.sys.Net } {
+    let addr = std.sys.SocketAddr.localhost(SERVER_PORT)
+    match (try std.sys.Net.connect(addr, .None)) {
+        .Ok(fd) => {
+            std.sys.Net.close_quiet(move fd)
+            true
+        }
+        .Err(_) => false,
+    }
+}
+
+priv fn app_dir() -> str needs { std.sys.Env, std.sys.Process } {
+    match std.sys.Env.var("GOALS_HOME") {
+        .Some(h) => h,
+        .None => match (try std.sys.Process.self_path()) {
+            .Ok(p) => match std.path.parent_view_in(std.path.host_flavor(), p) {
+                .Some(d) => d.to_owned(),
+                .None => ".",
+            },
+            .Err(_) => ".",
+        },
+    }
+}
+
+priv fn spawn_detached(move program: str, move args: Vec<str>, move cwd: str) -> u32 needs { std.sys.Process } {
+    let cmd = std.sys.Command { program, args, cwd, env: .None, stdout: .Null, stderr: .Null, timeout_ns: 0, raw_win_args: .None }
+    match (try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })) {
+        .Ok(child) => match std.sys.IoChild.detach(move child) {
+            std.Result.Ok { value } => value,
+            std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
+                std.sys.IoChild.abort(move leftover)
+                let _ = error
+                0
+            },
+        },
+        .Err(_) => 0,
+    }
+}
+
+priv fn find_browser() -> str needs { std.sys.Fs, std.sys.Env } {
+    let pf = std.sys.Env.var("ProgramFiles") ?? "C:/Program Files"
+    let pf86 = std.sys.Env.var("ProgramFiles(x86)") ?? "C:/Program Files (x86)"
+    let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    let candidates: Vec<str> = [
+        "${pf86}/Microsoft/Edge/Application/msedge.exe",
+        "${pf}/Microsoft/Edge/Application/msedge.exe",
+        "${pf}/Google/Chrome/Application/chrome.exe",
+        "${pf86}/Google/Chrome/Application/chrome.exe",
+        "${local}/Google/Chrome/Application/chrome.exe",
+    ]
+    for c in candidates {
+        if std.sys.Fs.exists(c) ?? false { return c.clone() }
+    }
+    "msedge.exe"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let dir = app_dir()
+        let server_exe = "${dir}/${SERVER_EXE}"
+        if !is_server_up() {
+            let exists = std.sys.Fs.exists(server_exe) ?? false
+            if exists {
+                let _ = spawn_detached(server_exe, [], dir.clone())
+            }
+            loop (i: u64 = 0) {
+                if i >= 40 { break }
+                if is_server_up() { break }
+                std.sys.Clock.sleep(std.time.millis(250))
+                continue(i + 1)
+            }
+        }
+        let browser = find_browser()
+        let args: Vec<str> = [
+            "--app=${SERVER_URL}/",
+            "--window-size=1280,860",
+            "--window-position=120,60",
+            "--user-data-dir=${dir}/data/app-profile",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-features=Translate",
+        ]
+        if std.sys.Env.var("GOALS_LAUNCHER_DRY") is .Some {
+            let _ = std.sys.Stdio.eprintln("Goals launcher (dry): servidor en ${SERVER_URL}; abriría ${browser}")
+            return 0
+        }
+        let _ = spawn_detached(browser, args, dir)
+        0
+    }
+}

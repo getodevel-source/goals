@@ -1,0 +1,1366 @@
+namespace pumpum
+
+// Goals â€” local planner server. Blood (http + JSON store).
+// Entry: pumpum.main. Serves web/ static files and a JSON API on 127.0.0.1 + all interfaces.
+
+const PORT: u16 = 8787
+const VERSION: str = "0.3.0"
+const PUBLIC_URL: str = "https://geto-1.taile47ce8.ts.net:8444"
+const UPDATE_REPO: str = "getodevel-source/goals"
+
+// ---------------- routes ----------------
+const ROUTE_HEALTH: u32 = 1
+const ROUTE_STATE: u32 = 2
+const ROUTE_SETTINGS: u32 = 3
+const ROUTE_GOALS_ADD: u32 = 4
+const ROUTE_GOALS_UPDATE: u32 = 5
+const ROUTE_GOALS_DELETE: u32 = 6
+const ROUTE_HABITS_ADD: u32 = 7
+const ROUTE_HABITS_TOGGLE: u32 = 8
+const ROUTE_HABITS_DELETE: u32 = 9
+const ROUTE_EVENTS_ADD: u32 = 10
+const ROUTE_EVENTS_DELETE: u32 = 11
+const ROUTE_MONEY_ADD: u32 = 12
+const ROUTE_MONEY_DELETE: u32 = 13
+const ROUTE_HEALTH_SAVE: u32 = 14
+const ROUTE_RESET_SAVE: u32 = 15
+const ROUTE_VISION_ADD: u32 = 16
+const ROUTE_VISION_DELETE: u32 = 17
+const ROUTE_IMPORT: u32 = 18
+const ROUTE_EXPORT: u32 = 19
+const ROUTE_SYSTEM: u32 = 20
+const ROUTE_AUTOSTART: u32 = 21
+const ROUTE_FOCUS_ADD: u32 = 22
+const ROUTE_FOCUS_TOGGLE: u32 = 23
+const ROUTE_FOCUS_DELETE: u32 = 24
+const ROUTE_FOCUS_SET: u32 = 25
+const ROUTE_GOAL_MILESTONE_ADD: u32 = 26
+const ROUTE_GOAL_MILESTONE_TOGGLE: u32 = 27
+const ROUTE_GOAL_MILESTONE_DELETE: u32 = 28
+const ROUTE_MONEY_GOAL: u32 = 29
+const ROUTE_NOTIFY_SETTINGS: u32 = 30
+const ROUTE_NOTIF_READ: u32 = 31
+const ROUTE_NOTIF_CLEAR: u32 = 32
+const ROUTE_NOTIF_TEST: u32 = 33
+const ROUTE_UPDATE_CHECK: u32 = 34
+const ROUTE_UPDATE_INSTALL: u32 = 35
+
+// ---------------- models ----------------
+@derive(std.Json)
+pub struct Settings {
+    pub name: str,
+    pub word: str,
+    pub year: u64,
+    pub accent: str,
+    pub autostart: bool,
+    pub pin_enabled: bool,
+    pub pin: str,
+    pub language: str,
+}
+
+@derive(std.Json)
+pub struct Goal {
+    pub id: u64,
+    pub title: str,
+    pub category: str,
+    pub progress: u64,
+    pub due: str,
+    pub note: str,
+    pub milestones: Vec<Milestone>,
+}
+
+@derive(std.Json)
+pub struct Milestone {
+    pub id: u64,
+    pub title: str,
+    pub done: bool,
+}
+
+@derive(std.Json)
+pub struct Habit {
+    pub id: u64,
+    pub title: str,
+    pub category: str,
+    pub color: str,
+}
+
+@derive(std.Json)
+pub struct HabitLog {
+    pub habit_id: u64,
+    pub date: str,
+    pub done: bool,
+}
+
+@derive(std.Json)
+pub struct Event {
+    pub id: u64,
+    pub date: str,
+    pub time: str,
+    pub title: str,
+    pub color: str,
+}
+
+@derive(std.Json)
+pub struct Transaction {
+    pub id: u64,
+    pub date: str,
+    pub title: str,
+    pub category: str,
+    pub flow: str,
+    pub amount: i64,
+}
+
+@derive(std.Json)
+pub struct HealthDay {
+    pub date: str,
+    pub water: u64,
+    pub sleep: f64,
+    pub mood: str,
+    pub weight: f64,
+    pub note: str,
+}
+
+@derive(std.Json)
+pub struct ResetEntry {
+    pub month: str,
+    pub worked: str,
+    pub letting_go: str,
+    pub intention: str,
+    pub mood: str,
+    pub diary: str,
+}
+
+@derive(std.Json)
+pub struct VisionItem {
+    pub id: u64,
+    pub title: str,
+    pub tag: str,
+    pub theme: u64,
+}
+
+@derive(std.Json)
+pub struct FocusTask {
+    pub id: u64,
+    pub date: str,
+    pub text: str,
+    pub done: bool,
+    pub priority: bool,
+}
+
+@derive(std.Json)
+pub struct SavingsGoal {
+    pub name: str,
+    pub target: i64,
+}
+
+@derive(std.Json)
+pub struct NotifySettings {
+    pub daily_enabled: bool,
+    pub daily_time: str,
+    pub events_enabled: bool,
+    pub events_lead: u64,
+    pub reset_enabled: bool,
+    pub achievements_enabled: bool,
+    pub system_toasts: bool,
+}
+
+@derive(std.Json)
+pub struct Notification {
+    pub id: u64,
+    pub kind: str,
+    pub title: str,
+    pub body: str,
+    pub at: str,
+    pub route: str,
+    pub read: bool,
+}
+
+@derive(std.Json)
+pub struct AppData {
+    pub settings: Settings,
+    pub goals: Vec<Goal>,
+    pub habits: Vec<Habit>,
+    pub habit_logs: Vec<HabitLog>,
+    pub events: Vec<Event>,
+    pub transactions: Vec<Transaction>,
+    pub health: Vec<HealthDay>,
+    pub resets: Vec<ResetEntry>,
+    pub vision: Vec<VisionItem>,
+    pub focus: Vec<FocusTask>,
+    pub savings: SavingsGoal,
+    pub notify: NotifySettings,
+    pub notifications: Vec<Notification>,
+    pub sent: Vec<str>,
+    pub next_id: u64,
+}
+
+// payloads
+@derive(Copy, std.Json)
+pub struct IdPayload { pub id: u64 }
+
+@derive(std.Json)
+pub struct HabitAdd { pub title: str, pub category: str, pub color: str }
+
+@derive(std.Json)
+pub struct HabitToggle { pub habit_id: u64, pub date: str }
+
+@derive(std.Json)
+pub struct GoalAdd { pub title: str, pub category: str, pub due: str, pub note: str }
+
+@derive(std.Json)
+pub struct GoalUpdate { pub id: u64, pub title: str, pub category: str, pub due: str, pub note: str, pub progress: u64 }
+
+@derive(std.Json)
+pub struct MilestoneAdd { pub goal_id: u64, pub title: str }
+
+@derive(Copy, std.Json)
+pub struct MilestoneRef { pub goal_id: u64, pub milestone_id: u64 }
+
+@derive(std.Json)
+pub struct EventAdd { pub date: str, pub time: str, pub title: str, pub color: str }
+
+@derive(std.Json)
+pub struct TransactionAdd { pub date: str, pub title: str, pub category: str, pub flow: str, pub amount: i64 }
+
+@derive(std.Json)
+pub struct SavingsPayload { pub name: str, pub target: i64 }
+
+@derive(std.Json)
+pub struct HealthSave { pub date: str, pub water: u64, pub sleep: f64, pub mood: str, pub weight: f64, pub note: str }
+
+@derive(std.Json)
+pub struct ResetSave { pub month: str, pub worked: str, pub letting_go: str, pub intention: str, pub mood: str, pub diary: str }
+
+@derive(std.Json)
+pub struct VisionAdd { pub title: str, pub tag: str, pub theme: u64 }
+
+@derive(std.Json)
+pub struct FocusAdd { pub date: str, pub text: str, pub priority: bool }
+
+@derive(Copy, std.Json)
+pub struct FocusToggle { pub id: u64 }
+
+@derive(std.Json)
+pub struct FocusSet { pub date: str, pub text: str }
+
+@derive(Copy, std.Json)
+pub struct AutostartPayload { pub enabled: bool }
+
+@derive(Copy, std.Json)
+pub struct NotificationRead { pub id: u64 }
+
+@derive(Copy, std.Json)
+pub struct EmptyPayload {}
+
+@derive(std.Json)
+pub struct ErrorBody { pub error: str }
+
+@derive(Copy, std.Json)
+pub struct OkBody { pub ok: bool }
+
+@derive(std.Json)
+pub struct SystemInfo {
+    pub autostart: bool,
+    pub version: str,
+    pub data_path: str,
+    pub port: u16,
+    pub public_url: str,
+    pub pin_required: bool,
+}
+
+@derive(std.Json)
+pub struct UpdateInfo {
+    pub current: str,
+    pub latest: str,
+    pub available: bool,
+    pub url: str,
+    pub notes: str,
+    pub error: str,
+}
+
+@derive(std.Json)
+priv struct GhAsset {
+    pub name: str,
+    pub browser_download_url: str = "",
+}
+
+@derive(std.Json)
+priv struct GhRelease {
+    pub tag_name: str,
+    pub body: str = "",
+    pub html_url: str = "",
+    pub assets: Vec<GhAsset> = [],
+}
+
+priv fn gh_release() -> GhRelease needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "20", "-H", "User-Agent: Goals", "-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/${UPDATE_REPO}/releases/latest"],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Null,
+        timeout_ns: 30_000_000_000,
+        raw_win_args: .None,
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code: 0 }) {
+        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
+    }
+    std.json.decode<GhRelease>(out.stdout) ?? fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
+}
+
+priv fn check_update() -> UpdateInfo needs { std.sys.Process } {
+    match (try gh_release()) {
+        .Ok(rel) => {
+            let tag = rel.tag_name.clone()
+            let latest = if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
+            let url = ""
+            let asset_name = "Goals-${latest}-windows-x86_64.zip"
+            for a in rel.assets {
+                if a.name == asset_name { url = a.browser_download_url.clone() }
+            }
+            UpdateInfo {
+                current: VERSION.clone(),
+                latest: latest.clone(),
+                available: latest.len() > 0 && latest != VERSION,
+                url,
+                notes: rel.body.clone(),
+                error: "",
+            }
+        }
+        .Err(_) => UpdateInfo { current: VERSION.clone(), latest: VERSION.clone(), available: false, url: "", notes: "", error: "No se pudo consultar GitHub (revisá la conexión)." },
+    }
+}
+
+priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
+    let digest = std.crypto.sha256(bytes.view_of())
+    std.enc.hex_str(digest)
+}
+
+priv fn expected_sha_for(sums: str, filename: str) -> str {
+    for line in sums.lines() {
+        let t = line.trim()
+        if t.len() > 66 {
+            let name = t[66..].trim()
+            if name == filename { return t[0..64].clone() }
+        }
+    }
+    ""
+}
+
+/// Descarga la última release, verifica el SHA-256, la descomprime y lanza el aplicador.
+priv fn install_update() -> UpdateInfo needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let info = check_update()
+    if !info.available || info.url.len() == 0 {
+        return info
+    }
+    let dir = "${data_home()}/data/updates/${info.latest}"
+    let dir_ok = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo crear la carpeta de actualización"); false } }
+    if !dir_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar la carpeta de la actualización." }
+    }
+    let zip_path = "${dir}/Goals.zip"
+    let dl = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "180", "-o", zip_path.clone(), info.url.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 200_000_000_000,
+        raw_win_args: .None,
+    }
+    let dl_ok = match (try std.sys.Process.run_status(dl)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !dl_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descargar la actualización." }
+    }
+    // SHA256SUMS.txt de la release
+    let sums_path = "${dir}/SHA256SUMS.txt"
+    let asset_name = "Goals-${info.latest}-windows-x86_64.zip"
+    let sums_url = "https://github.com/${UPDATE_REPO}/releases/download/v${info.latest}/SHA256SUMS.txt"
+    let sums_cmd = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "30", "-o", sums_path.clone(), sums_url],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 40_000_000_000,
+        raw_win_args: .None,
+    }
+    let sums_ok = match (try std.sys.Process.run_status(sums_cmd)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !sums_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (falta SHA256SUMS)." }
+    }
+    let sums_opt: std.Option<str> = try { .Some(std.sys.Fs.read_text(sums_path)?) } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo leer SHA256SUMS.txt"); .None } }
+    let sums_text = match sums_opt {
+        .Some(t) => t,
+        .None => { return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (no se pudo leer SHA256SUMS)." } },
+    }
+    let expected = expected_sha_for(sums_text, asset_name)
+    let actual = sha256_file(zip_path)
+    if expected.len() != 64 || expected != actual {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "La verificación SHA-256 falló; no se instaló." }
+    }
+    // extraer con tar.exe (bsdtar lee zip)
+    let extract = std.sys.Command {
+        program: "tar.exe",
+        args: ["-xf", zip_path.clone(), "-C", dir.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 60_000_000_000,
+        raw_win_args: .None,
+    }
+    let ex_ok = match (try std.sys.Process.run_status(extract)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !ex_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descomprimir la actualización." }
+    }
+    // script aplicador: detiene el server, copia y lo vuelve a iniciar
+    let home = data_home()
+    let apply_path = "${home}/data/updates/apply-update.ps1"
+    let apply_script = r#"param([string]$Dest, [string]$Source)
+Get-Process goals -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 900
+Copy-Item -Recurse -Force (Join-Path $Source '*') $Dest
+Start-Process -FilePath (Join-Path $Dest 'goals.exe') -WorkingDirectory $Dest -WindowStyle Hidden
+"#
+    let write_ok = try { std.sys.Fs.write_atomic(apply_path, std.bytes.of_str(apply_script))?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo escribir apply-update.ps1"); false } }
+    if !write_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar el instalador de la actualización." }
+    }
+    let apply_cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", apply_path, "-Dest", home.clone(), "-Source", dir.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 60_000_000_000,
+        raw_win_args: .None,
+    }
+    let launched = match (try std.sys.Process.run_status(apply_cmd)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !launched {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo iniciar la instalación." }
+    }
+    UpdateInfo { current: info.current, latest: info.latest, available: false, url: info.url, notes: info.notes, error: "" }
+}
+
+// ---------------- paths & defaults ----------------
+priv fn exe_dir() -> str needs { std.sys.Process } {
+    match (try std.sys.Process.self_path()) {
+        .Ok(p) => match std.path.parent_view_in(std.path.host_flavor(), p) {
+            .Some(d) => d.to_owned(),
+            .None => ".",
+        },
+        .Err(_) => ".",
+    }
+}
+
+priv fn data_home() -> str needs { std.sys.Env, std.sys.Process } {
+    std.sys.Env.var("GOALS_HOME") ?? exe_dir()
+}
+
+priv fn data_file() -> str needs { std.sys.Env, std.sys.Process } {
+    "${data_home()}/data/goals.json"
+}
+
+priv fn default_settings() -> Settings {
+    Settings {
+        name: "Kanna",
+        word: "Optimista",
+        year: 2027,
+        accent: "summit",
+        autostart: false,
+        pin_enabled: false,
+        pin: "",
+        language: "es-LA",
+    }
+}
+
+priv fn default_data() -> AppData {
+    // Starter content for a fresh install (dates around the end of December 2026).
+    AppData {
+        settings: default_settings(),
+        goals: [
+            Goal { id: 101, title: "Correr una media maratón", category: "Salud", progress: 0, due: "Anual", note: "Entrenar 4 veces por semana", milestones: [
+                Milestone { id: 111, title: "Correr 5 km sin parar", done: true },
+                Milestone { id: 112, title: "Reservar la cancha del sábado", done: false },
+                Milestone { id: 113, title: "Completar 10 km", done: false },
+            ] },
+            Goal { id: 102, title: "Abrir mi emprendimiento", category: "Trabajo", progress: 0, due: "Anual", note: "Lanzar la tienda online", milestones: [
+                Milestone { id: 114, title: "Definir precio del producto", done: true },
+                Milestone { id: 115, title: "Armar el catálogo", done: false },
+            ] },
+            Goal { id: 103, title: "Leer 24 libros", category: "Aprendizaje", progress: 0, due: "Anual", note: "Terminar \"Hábitos atómicos\"", milestones: [
+                Milestone { id: 116, title: "Escribir capítulo 6", done: false },
+                Milestone { id: 117, title: "Elegir el próximo libro", done: true },
+            ] },
+        ],
+        habits: [
+            Habit { id: 1, title: "Beber 2L de agua", category: "Salud", color: "info" },
+            Habit { id: 2, title: "Meditar 10 minutos", category: "Mente", color: "lilac" },
+            Habit { id: 3, title: "Caminar 8.000 pasos", category: "Movimiento", color: "emerald" },
+            Habit { id: 4, title: "Leer 20 páginas", category: "Aprendizaje", color: "gold" },
+            Habit { id: 5, title: "Dormir antes de las 23", category: "Descanso", color: "rose" },
+        ],
+        habit_logs: [
+            HabitLog { habit_id: 1, date: "2026-12-26", done: true }, HabitLog { habit_id: 1, date: "2026-12-27", done: true }, HabitLog { habit_id: 1, date: "2026-12-28", done: true }, HabitLog { habit_id: 1, date: "2026-12-29", done: true }, HabitLog { habit_id: 1, date: "2026-12-30", done: true },
+            HabitLog { habit_id: 2, date: "2026-12-26", done: true }, HabitLog { habit_id: 2, date: "2026-12-27", done: true }, HabitLog { habit_id: 2, date: "2026-12-29", done: true }, HabitLog { habit_id: 2, date: "2026-12-30", done: true },
+            HabitLog { habit_id: 3, date: "2026-12-26", done: true }, HabitLog { habit_id: 3, date: "2026-12-28", done: true }, HabitLog { habit_id: 3, date: "2026-12-29", done: true }, HabitLog { habit_id: 3, date: "2026-12-30", done: true },
+            HabitLog { habit_id: 4, date: "2026-12-26", done: true }, HabitLog { habit_id: 4, date: "2026-12-27", done: true }, HabitLog { habit_id: 4, date: "2026-12-28", done: true }, HabitLog { habit_id: 4, date: "2026-12-29", done: true },
+            HabitLog { habit_id: 5, date: "2026-12-27", done: true }, HabitLog { habit_id: 5, date: "2026-12-28", done: true }, HabitLog { habit_id: 5, date: "2026-12-29", done: true },
+        ],
+        events: [
+            Event { id: 201, date: "2026-12-29", time: "09:00", title: "Revisión de metas del mes", color: "summit" },
+            Event { id: 202, date: "2026-12-29", time: "14:00", title: "Cumpleaños de Sofi", color: "gold" },
+            Event { id: 203, date: "2026-12-30", time: "20:00", title: "Cena familiar", color: "emerald" },
+            Event { id: 204, date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" },
+            Event { id: 205, date: "2027-01-05", time: "10:00", title: "Cierre de trimestre", color: "emerald" },
+            Event { id: 206, date: "2027-01-12", time: "09:00", title: "Viaje a la costa", color: "gold" },
+        ],
+        transactions: [
+            Transaction { id: 301, date: "2026-12-01", title: "Sueldo diciembre", category: "Ingreso", flow: "income", amount: 820000 },
+            Transaction { id: 302, date: "2026-12-03", title: "Alquiler", category: "Hogar", flow: "expense", amount: 310000 },
+            Transaction { id: 303, date: "2026-12-06", title: "Supermercado", category: "Comida", flow: "expense", amount: 64300 },
+            Transaction { id: 304, date: "2026-12-11", title: "Café con Sofi", category: "Salidas", flow: "expense", amount: 6500 },
+            Transaction { id: 305, date: "2026-12-15", title: "Freelance diseño", category: "Ingreso", flow: "income", amount: 120000 },
+            Transaction { id: 306, date: "2026-12-19", title: "Curso de cerámica", category: "Aprendizaje", flow: "expense", amount: 28000 },
+            Transaction { id: 307, date: "2026-12-22", title: "Supermercado", category: "Comida", flow: "expense", amount: 64100 },
+            Transaction { id: 308, date: "2026-12-27", title: "Salida al cine", category: "Salidas", flow: "expense", amount: 18500 },
+        ],
+        health: [
+            HealthDay { date: "2026-12-24", water: 5, sleep: 6.5, mood: "Tranquila", weight: 62.8, note: "" },
+            HealthDay { date: "2026-12-25", water: 6, sleep: 7.2, mood: "Con energía", weight: 62.7, note: "" },
+            HealthDay { date: "2026-12-26", water: 7, sleep: 8.1, mood: "Tranquila", weight: 62.6, note: "" },
+            HealthDay { date: "2026-12-27", water: 6, sleep: 7.4, mood: "Con energía", weight: 62.6, note: "" },
+            HealthDay { date: "2026-12-28", water: 6, sleep: 6.9, mood: "Un poco cansada", weight: 62.5, note: "" },
+            HealthDay { date: "2026-12-29", water: 7, sleep: 8.4, mood: "Tranquila", weight: 62.4, note: "" },
+            HealthDay { date: "2026-12-30", water: 6, sleep: 7.8, mood: "Tranquila", weight: 62.4, note: "Dormí mejor esta semana. El domingo caminé 40 minutos al sol y me sentí con mucha más energía." },
+        ],
+        resets: [
+            ResetEntry { month: "2026-12", worked: "1. Las caminatas del domingo\n2. Hablar con mi hermana\n3. Cocinar para mí", letting_go: "La exigencia de tener todo bajo control.", intention: "Empezar por mí, sin culpa.", mood: "Expectante", diary: "El 12 de diciembre fui a la playa con mamá y nos reímos hasta que se hizo de noche. Ese día entendí que quiero más días así el año que viene." },
+        ],
+        vision: [
+            VisionItem { id: 401, title: "Viajar a la montaña", tag: "Aventura", theme: 0 },
+            VisionItem { id: 402, title: "Un hogar con luz", tag: "Hogar", theme: 1 },
+            VisionItem { id: 403, title: "Cuidar mi cuerpo", tag: "Salud", theme: 2 },
+            VisionItem { id: 404, title: "Crear sin miedo", tag: "Creatividad", theme: 3 },
+            VisionItem { id: 405, title: "Tiempo con los míos", tag: "Vínculos", theme: 4 },
+            VisionItem { id: 406, title: "Paz mental", tag: "Bienestar", theme: 5 },
+        ],
+        focus: [
+            FocusTask { id: 501, date: "2026-12-30", text: "Terminar la presentación del proyecto", done: false, priority: true },
+            FocusTask { id: 502, date: "2026-12-30", text: "Llamar al banco", done: true, priority: false },
+            FocusTask { id: 503, date: "2026-12-30", text: "Comprar regalo para mamá", done: false, priority: false },
+        ],
+        savings: SavingsGoal { name: "Viaje a la montaña", target: 500000 },
+        notify: NotifySettings { daily_enabled: true, daily_time: "09:00", events_enabled: true, events_lead: 30, reset_enabled: true, achievements_enabled: true, system_toasts: true },
+        notifications: [
+            Notification { id: 701, kind: "daily", title: "Buen día", body: "Revisá tu prioridad y marcá tus hábitos de hoy.", at: "2026-12-30 09:00", route: "hoy", read: false },
+            Notification { id: 702, kind: "achievement", title: "¡Día completo!", body: "Completaste los 5 hábitos del día.", at: "2026-12-30 21:10", route: "hoy", read: false },
+        ],
+        sent: ["daily:2026-12-30"],
+        next_id: 600,
+    }
+}
+
+priv fn load_data() -> AppData needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let path = data_file()
+    let exists = std.sys.Fs.exists(path) ?? false
+    if !exists { return default_data() }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => {
+            let _ = std.sys.Stdio.eprintln("Goals: no se pudo leer data/goals.json; se usa el estado inicial")
+            ""
+        },
+        std.Malformed { .. } => {
+            let _ = std.sys.Stdio.eprintln("Goals: data/goals.json no es UTF-8 válido; se usa el estado inicial")
+            ""
+        },
+    }
+    match (try std.json.decode<AppData>(text)) {
+        .Ok(d) => d,
+        .Err(_) => {
+            let backup = "${data_home()}/data/goals.old.json"
+            let moved = match (try std.sys.Fs.rename(path, backup)) {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
+            let _ = std.sys.Stdio.eprintln(if moved {
+                "Goals: data/goals.json tenía un formato viejo o inválido; se guardó como data/goals.old.json y se arranca con el estado inicial"
+            } else {
+                "Goals: data/goals.json tenía un formato viejo o inválido; se arranca con el estado inicial"
+            })
+            default_data()
+        },
+    }
+}
+
+priv fn new_state() -> std.sync.Shared<std.sync.Mutex<AppData>> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    std.sync.Shared.new_mutex<AppData>(load_data())
+}
+
+priv fn persist_encoded(json: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    match (try std.sys.Fs.make_dir_all("${data_home()}/data")) {
+        .Ok(_) => {},
+        .Err(_) => return false,
+    }
+    match (try std.sys.Fs.write_atomic(data_file(), std.bytes.of_str(json))) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+priv fn err_json(status: u16, message: str) -> http.Response {
+    http.Response.json(status, ErrorBody { error: message.clone() })
+}
+
+priv fn bad_json() -> http.Response {
+    err_json(400, "json inválido")
+}
+
+priv fn decode_body<T: std.Json>(req: http.Request) -> Result<T, str> {
+    match (try std.json.decode_bytes<T>(req.body_bytes())) {
+        .Ok(v) => .Ok(v),
+        .Err(_) => .Err("json inválido"),
+    }
+}
+
+// ---------------- notifications ----------------
+priv fn push_notification(mut d: AppData, draft: Notification) -> Notification {
+    let id = d.next_id
+    d.next_id += 1
+    let n = Notification { id, kind: draft.kind.clone(), title: draft.title.clone(), body: draft.body.clone(), at: draft.at.clone(), route: draft.route.clone(), read: false }
+    d.notifications.push(n.clone())
+    while d.notifications.len() > 60 {
+        d.notifications.drop_front(1)
+    }
+    n
+}
+
+priv fn already_sent(d: AppData, key: str) -> bool {
+    for k in d.sent {
+        if k == key { return true }
+    }
+    false
+}
+
+priv fn hhmm_minutes(hm: str) -> i64 {
+    if hm.len() < 5 { return -1 }
+    let hh = std.num.parse_u64(hm[0..2]) ?? 0
+    let mm = std.num.parse_u64(hm[3..5]) ?? 0
+    if hh > 23 || mm > 59 { return -1 }
+    (hh * 60 + mm).to_i64()
+}
+
+priv fn month_key_of(today: str) -> str {
+    if today.len() >= 7 { today[0..7].clone() } else { today.clone() }
+}
+
+priv fn month_name_of(mk: str) -> str {
+    let m = if mk.len() >= 7 { std.num.parse_u64(mk[5..7]) ?? 1 } else { 1 }
+    match m {
+        1 => "enero", 2 => "febrero", 3 => "marzo", 4 => "abril", 5 => "mayo", 6 => "junio",
+        7 => "julio", 8 => "agosto", 9 => "septiembre", 10 => "octubre", 11 => "noviembre", _ => "diciembre",
+    }
+}
+
+priv fn is_last_day_of_month(today: str) -> bool {
+    if today.len() < 10 { return false }
+    let y = std.num.parse_u64(today[0..4]) ?? 0
+    let m = std.num.parse_u64(today[5..7]) ?? 0
+    let day = std.num.parse_u64(today[8..10]) ?? 0
+    let last: u64 = match m {
+        4 => 30, 6 => 30, 9 => 30, 11 => 30,
+        2 => if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 },
+        _ => 31,
+    }
+    day == last
+}
+
+/// Crea las notificaciones que corresponden para la hora local `today` + `hm`.
+/// Deduplica con claves en `d.sent` y devuelve solo las nuevas (para toasts del sistema).
+priv fn check_due(mut d: AppData, today: str, hm: str) -> Vec<Notification> {
+    let out: Vec<Notification> = []
+    let at = "${today} ${hm}"
+    let now_min = hhmm_minutes(hm)
+    if now_min < 0 { return out }
+
+    if d.notify.daily_enabled {
+        let key = "daily:${today}"
+        let target = hhmm_minutes(d.notify.daily_time)
+        if target >= 0 && now_min >= target && !already_sent(d, key) {
+            d.sent.push(key)
+            let done: u64 = 0
+            for l in d.habit_logs {
+                if l.date == today && l.done { done += 1 }
+            }
+            let total = d.habits.len()
+            let pending = if total > done { total - done } else { 0 }
+            let body = if total == 0 {
+                "Definí tu prioridad de hoy y empezá tu primer hábito."
+            } else if pending > 0 {
+                "Tenés ${pending} hábitos por marcar y tu prioridad te espera."
+            } else {
+                "¡Hoy ya está completo! Revisá tu diario o sumá una tarea."
+            }
+            out.push(push_notification(mut d, Notification { id: 0, kind: "daily", title: "Buen día", body: body.clone(), at: at.clone(), route: "hoy", read: false }))
+        }
+    }
+
+    if d.notify.events_enabled {
+        let events = d.events.clone()
+        for ev in events {
+            if ev.date == today && ev.time.len() >= 5 {
+                let ev_min = hhmm_minutes(ev.time)
+                if ev_min >= 0 && now_min <= ev_min {
+                    let diff = ev_min - now_min
+                    if diff.to_u64() <= d.notify.events_lead {
+                        let key = "event:${ev.id}:${today}"
+                        if !already_sent(d, key) {
+                            d.sent.push(key)
+                            let body = if diff == 0 {
+                                "Es ahora (${ev.time})."
+                            } else if diff == 1 {
+                                "Empieza en 1 minuto (${ev.time})."
+                            } else {
+                                "Empieza en ${diff} minutos (${ev.time})."
+                            }
+                            out.push(push_notification(mut d, Notification { id: 0, kind: "event", title: ev.title.clone(), body: body.clone(), at: at.clone(), route: "calendario", read: false }))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if d.notify.reset_enabled && now_min >= 1080 && is_last_day_of_month(today) {
+        let mk = month_key_of(today)
+        let key = "reset:${mk}"
+        if !already_sent(d, key) {
+            d.sent.push(key)
+            let body = "Cerrá ${month_name_of(mk)} con tu Reset: qué funcionó, qué soltás y tu intención."
+            out.push(push_notification(mut d, Notification { id: 0, kind: "reset", title: "Cierre de mes", body: body.clone(), at: at.clone(), route: "reset", read: false }))
+        }
+    }
+
+    while d.sent.len() > 200 {
+        d.sent.drop_front(1)
+    }
+    out
+}
+
+priv fn local_today_hm() -> (str, str) needs { std.sys.Clock } {
+    match (try std.time.local(std.sys.Clock.wall())) {
+        .Ok(dt) => (std.time.format_civil(dt, "%F"), std.time.format_civil(dt, "%H:%M")),
+        .Err(_) => ("", ""),
+    }
+}
+
+priv fn toast_script_path() -> str needs { std.sys.Env, std.sys.Process } {
+    "${data_home()}/scripts/toast.ps1"
+}
+
+/// Dispara una notificación nativa de Windows (toast). Corre PowerShell con timeout corto.
+priv fn show_windows_toast(title: str, body: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", toast_script_path(), "-Title", title.clone(), "-Body", body.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 15_000_000_000,
+        raw_win_args: .None,
+    }
+    let sent = try {
+        std.sys.Process.run(cmd)?
+        true
+    } catch {
+        _ => {
+            let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
+            false
+        }
+    }
+    if sent { }
+}
+
+// ---------------- mutations ----------------
+priv fn habit_add(mut d: AppData, p: HabitAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.habits.push(Habit { id, title: p.title.clone(), category: p.category.clone(), color: p.color.clone() })
+}
+
+priv fn habit_toggle(mut d: AppData, p: HabitToggle) needs { std.sys.Clock } {
+    let found = false
+    let now_done = true
+    let habit_title = "Hábito"
+    for h in d.habits {
+        if h.id == p.habit_id { habit_title = h.title.clone() }
+    }
+    for log in mut d.habit_logs {
+        if log.habit_id == p.habit_id && log.date == p.date {
+            log.done = !log.done
+            now_done = log.done
+            found = true
+        }
+    }
+    if !found {
+        d.habit_logs.push(HabitLog { habit_id: p.habit_id, date: p.date.clone(), done: true })
+        now_done = true
+    }
+    // achievements (only on completing, and only for today to avoid noise)
+    if now_done && d.notify.achievements_enabled {
+        let today = p.date.clone()
+        let done: u64 = 0
+        for l in d.habit_logs {
+            if l.date == today && l.done { done += 1 }
+        }
+        let total = d.habits.len()
+        let at = "${today} ${local_hm_or_now()}"
+        if total > 0 && done == total {
+            let key = "allhabits:${today}"
+            if !already_sent(d, key) {
+                d.sent.push(key)
+                let _ = push_notification(mut d, Notification { id: 0, kind: "achievement", title: "¡Día completo!", body: "Completaste los ${total} hábitos de hoy. ¡Increíble!", at: at.clone(), route: "hoy", read: false })
+            }
+        } else if done == 1 {
+            let key = "firsthabit:${today}"
+            if !already_sent(d, key) {
+                d.sent.push(key)
+                let _ = push_notification(mut d, Notification { id: 0, kind: "achievement", title: "Primer paso del día", body: "Marcaste \"${habit_title}\". ¡Así se empieza!", at: at.clone(), route: "hoy", read: false })
+            }
+        }
+    }
+}
+
+priv fn local_hm_or_now() -> str needs { std.sys.Clock } {
+    match (try std.time.local(std.sys.Clock.wall())) {
+        .Ok(dt) => std.time.format_civil(dt, "%H:%M"),
+        .Err(_) => "00:00",
+    }
+}
+
+priv fn local_date_or_empty() -> str needs { std.sys.Clock } {
+    match (try std.time.local(std.sys.Clock.wall())) {
+        .Ok(dt) => std.time.format_civil(dt, "%F"),
+        .Err(_) => "",
+    }
+}
+
+priv fn habit_delete(mut d: AppData, p: IdPayload) {
+    d.habits.retain({ h => h.id != p.id })
+    d.habit_logs.retain({ l => l.habit_id != p.id })
+}
+
+priv fn goal_add(mut d: AppData, p: GoalAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.goals.push(Goal { id, title: p.title.clone(), category: p.category.clone(), progress: 0, due: p.due.clone(), note: p.note.clone(), milestones: [] })
+}
+
+priv fn goal_update(mut d: AppData, p: GoalUpdate) {
+    for g in mut d.goals {
+        if g.id == p.id {
+            g.title = p.title.clone()
+            g.category = p.category.clone()
+            g.due = p.due.clone()
+            g.note = p.note.clone()
+            g.progress = p.progress
+        }
+    }
+}
+
+priv fn goal_delete(mut d: AppData, p: IdPayload) {
+    d.goals.retain({ g => g.id != p.id })
+}
+
+priv fn milestone_add(mut d: AppData, p: MilestoneAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    for g in mut d.goals {
+        if g.id == p.goal_id {
+            g.milestones.push(Milestone { id, title: p.title.clone(), done: false })
+        }
+    }
+}
+
+priv fn milestone_toggle(mut d: AppData, p: MilestoneRef) needs { std.sys.Clock } {
+    let now_done = false
+    let m_title = "Hito"
+    let g_title = "Meta"
+    for g in mut d.goals {
+        if g.id == p.goal_id {
+            g_title = g.title.clone()
+            for m in mut g.milestones {
+                if m.id == p.milestone_id {
+                    m.done = !m.done
+                    now_done = m.done
+                    m_title = m.title.clone()
+                }
+            }
+        }
+    }
+    if now_done && d.notify.achievements_enabled {
+        let at = "${local_date_or_empty()} ${local_hm_or_now()}"
+        let _ = push_notification(mut d, Notification { id: 0, kind: "achievement", title: "Hito completado", body: "«${m_title}» en ${g_title}. +10 puntos.", at: at.clone(), route: "metas", read: false })
+    }
+}
+
+priv fn milestone_delete(mut d: AppData, p: MilestoneRef) {
+    for g in mut d.goals {
+        if g.id == p.goal_id {
+            g.milestones.retain({ m => m.id != p.milestone_id })
+        }
+    }
+}
+
+priv fn event_add(mut d: AppData, p: EventAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.events.push(Event { id, date: p.date.clone(), time: p.time.clone(), title: p.title.clone(), color: p.color.clone() })
+}
+
+priv fn event_delete(mut d: AppData, p: IdPayload) {
+    d.events.retain({ e => e.id != p.id })
+}
+
+priv fn transaction_add(mut d: AppData, p: TransactionAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.transactions.push(Transaction { id, date: p.date.clone(), title: p.title.clone(), category: p.category.clone(), flow: p.flow.clone(), amount: p.amount })
+}
+
+priv fn transaction_delete(mut d: AppData, p: IdPayload) {
+    d.transactions.retain({ t => t.id != p.id })
+}
+
+priv fn savings_set(mut d: AppData, p: SavingsPayload) {
+    d.savings = SavingsGoal { name: p.name.clone(), target: p.target }
+}
+
+priv fn health_save(mut d: AppData, p: HealthSave) {
+    let found = false
+    for h in mut d.health {
+        if h.date == p.date {
+            h.water = p.water
+            h.sleep = p.sleep
+            h.mood = p.mood.clone()
+            h.weight = p.weight
+            h.note = p.note.clone()
+            found = true
+        }
+    }
+    if !found {
+        d.health.push(HealthDay { date: p.date.clone(), water: p.water, sleep: p.sleep, mood: p.mood.clone(), weight: p.weight, note: p.note.clone() })
+    }
+}
+
+priv fn reset_save(mut d: AppData, p: ResetSave) {
+    let found = false
+    for r in mut d.resets {
+        if r.month == p.month {
+            r.worked = p.worked.clone()
+            r.letting_go = p.letting_go.clone()
+            r.intention = p.intention.clone()
+            r.mood = p.mood.clone()
+            r.diary = p.diary.clone()
+            found = true
+        }
+    }
+    if !found {
+        d.resets.push(ResetEntry { month: p.month.clone(), worked: p.worked.clone(), letting_go: p.letting_go.clone(), intention: p.intention.clone(), mood: p.mood.clone(), diary: p.diary.clone() })
+    }
+}
+
+priv fn vision_add(mut d: AppData, p: VisionAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.vision.push(VisionItem { id, title: p.title.clone(), tag: p.tag.clone(), theme: p.theme })
+}
+
+priv fn vision_delete(mut d: AppData, p: IdPayload) {
+    d.vision.retain({ v => v.id != p.id })
+}
+
+priv fn focus_add(mut d: AppData, p: FocusAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.focus.push(FocusTask { id, date: p.date.clone(), text: p.text.clone(), done: false, priority: p.priority })
+}
+
+priv fn focus_toggle(mut d: AppData, p: FocusToggle) {
+    for f in mut d.focus {
+        if f.id == p.id {
+            f.done = !f.done
+        }
+    }
+}
+
+priv fn focus_delete(mut d: AppData, p: IdPayload) {
+    d.focus.retain({ f => f.id != p.id })
+}
+
+priv fn focus_set(mut d: AppData, p: FocusSet) {
+    // replace the priority task for that date (or create it)
+    let found = false
+    for f in mut d.focus {
+        if f.date == p.date && f.priority {
+            f.text = p.text.clone()
+            f.done = false
+            found = true
+        }
+    }
+    if !found {
+        let id = d.next_id
+        d.next_id += 1
+        d.focus.push(FocusTask { id, date: p.date.clone(), text: p.text.clone(), done: false, priority: true })
+    }
+}
+
+// ---------------- autostart (Windows Startup folder) ----------------
+priv fn startup_vbs_path() -> str needs { std.sys.Env } {
+    let appdata = std.sys.Env.var("APPDATA") ?? "C:/Users/juans/AppData/Roaming"
+    "${appdata}/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs"
+}
+
+priv fn exe_path() -> str needs { std.sys.Env, std.sys.Process } {
+    std.sys.Env.var("GOALS_EXE") ?? "${exe_dir()}/goals.exe"
+}
+
+priv fn set_autostart(enabled: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let path = startup_vbs_path()
+    if enabled {
+        let content = "Set sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"\"\"${exe_path()}\"\"\", 0, False\r\n"
+        match (try std.sys.Fs.write_atomic(path, std.bytes.of_str(content))) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    } else {
+        let exists = std.sys.Fs.exists(path) ?? false
+        if !exists { return true }
+        match (try std.sys.Fs.rename(path, "${path}.off")) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    }
+}
+
+// ---------------- state helpers ----------------
+priv fn saved_response(state: view std.sync.Shared<std.sync.Mutex<AppData>>) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let json = std.sync.Shared.with_mutex(state, { d => std.json.encode(d) })
+    if persist_encoded(json.clone()) {
+        http.Response.text(200, json).with_content_type("application/json")
+    } else {
+        err_json(500, "no se pudo guardar")
+    }
+}
+
+priv fn system_info(state: view std.sync.Shared<std.sync.Mutex<AppData>>) -> SystemInfo needs { std.sys.Env, std.sys.Process } {
+    let (autostart, pin_required) = std.sync.Shared.with_mutex(state, { d => (d.settings.autostart, d.settings.pin_enabled && d.settings.pin.len() > 0) })
+    SystemInfo { autostart, version: VERSION, data_path: data_file(), port: PORT, public_url: PUBLIC_URL, pin_required }
+}
+
+priv fn static_response(req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path = match (try std.text.from_utf8_slice(req.path())) {
+        .Ok(s) => s,
+        .Err(_) => return http.Response.text(400, "bad path"),
+    }
+    if path.starts_with("/api/") { return err_json(404, "no existe") }
+    let method_ok = match req.method() {
+        .Get => true,
+        .Head => true,
+        _ => false,
+    }
+    if !method_ok { return http.Response.status(405) }
+    let target = if path == "/" || path == "/index.html" {
+        "/"
+    } else if path.starts_with("/assets/") || path == "/manifest.webmanifest" || path == "/sw.js" || path == "/favicon.ico" || path == "/favicon.svg" {
+        path
+    } else {
+        "/"
+    }
+    let root = std.path.OsPath.from_str("${data_home()}/web")
+    http.serve_file(root, target, req, http.FileOptions { cache_control: .Some("no-cache, must-revalidate") })
+}
+
+// ---------------- HTTP app ----------------
+// ---------------- ticker ----------------
+/// Lo invoca el servidor en cada tick (cada 15 s) para revisar recordatorios.
+pub service Ticker {
+    fn tick() -> ()
+}
+
+layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<AppData>> = new_state()
+
+    /// Llamado por el tick del servidor: revisa recordatorios y dispara toasts de Windows.
+    fn tick() -> () {
+        let (today, hm) = local_today_hm()
+        if today.len() < 10 || hm.len() < 5 { return }
+        let (fresh, json) = std.sync.Shared.with_mutex(state, { mut d => (check_due(mut d, today, hm), std.json.encode(d)) })
+        if fresh.len() > 0 {
+            let _ = persist_encoded(json)
+            let toasts = std.sync.Shared.with_mutex(state, { d => d.notify.system_toasts })
+            if toasts {
+                for n in fresh {
+                    show_windows_toast(n.title, n.body)
+                }
+            }
+        }
+    }
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/api/health", ROUTE_HEALTH)?
+        b.add(.Get, "/api/state", ROUTE_STATE)?
+        b.add(.Post, "/api/settings", ROUTE_SETTINGS)?
+        b.add(.Post, "/api/goals/add", ROUTE_GOALS_ADD)?
+        b.add(.Post, "/api/goals/update", ROUTE_GOALS_UPDATE)?
+        b.add(.Post, "/api/goals/delete", ROUTE_GOALS_DELETE)?
+        b.add(.Post, "/api/goals/milestone/add", ROUTE_GOAL_MILESTONE_ADD)?
+        b.add(.Post, "/api/goals/milestone/toggle", ROUTE_GOAL_MILESTONE_TOGGLE)?
+        b.add(.Post, "/api/goals/milestone/delete", ROUTE_GOAL_MILESTONE_DELETE)?
+        b.add(.Post, "/api/habits/add", ROUTE_HABITS_ADD)?
+        b.add(.Post, "/api/habits/toggle", ROUTE_HABITS_TOGGLE)?
+        b.add(.Post, "/api/habits/delete", ROUTE_HABITS_DELETE)?
+        b.add(.Post, "/api/events/add", ROUTE_EVENTS_ADD)?
+        b.add(.Post, "/api/events/delete", ROUTE_EVENTS_DELETE)?
+        b.add(.Post, "/api/money/add", ROUTE_MONEY_ADD)?
+        b.add(.Post, "/api/money/delete", ROUTE_MONEY_DELETE)?
+        b.add(.Post, "/api/money/goal", ROUTE_MONEY_GOAL)?
+        b.add(.Post, "/api/health/save", ROUTE_HEALTH_SAVE)?
+        b.add(.Post, "/api/reset/save", ROUTE_RESET_SAVE)?
+        b.add(.Post, "/api/vision/add", ROUTE_VISION_ADD)?
+        b.add(.Post, "/api/vision/delete", ROUTE_VISION_DELETE)?
+        b.add(.Post, "/api/focus/add", ROUTE_FOCUS_ADD)?
+        b.add(.Post, "/api/focus/toggle", ROUTE_FOCUS_TOGGLE)?
+        b.add(.Post, "/api/focus/delete", ROUTE_FOCUS_DELETE)?
+        b.add(.Post, "/api/focus/set", ROUTE_FOCUS_SET)?
+        b.add(.Post, "/api/import", ROUTE_IMPORT)?
+        b.add(.Get, "/api/export", ROUTE_EXPORT)?
+        b.add(.Get, "/api/system", ROUTE_SYSTEM)?
+        b.add(.Post, "/api/system/autostart", ROUTE_AUTOSTART)?
+        b.add(.Post, "/api/notify/settings", ROUTE_NOTIFY_SETTINGS)?
+        b.add(.Post, "/api/notifications/read", ROUTE_NOTIF_READ)?
+        b.add(.Post, "/api/notifications/clear", ROUTE_NOTIF_CLEAR)?
+        b.add(.Post, "/api/notifications/test", ROUTE_NOTIF_TEST)?
+        b.add(.Get, "/api/update/check", ROUTE_UPDATE_CHECK)?
+        b.add(.Post, "/api/update/install", ROUTE_UPDATE_INSTALL)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let route = req.route_id
+        if route == http.NO_ROUTE || route == 0 {
+            return static_response(req)
+        }
+        // optional PIN gate for every API route except health
+        if route != ROUTE_HEALTH {
+            let (needed, expected) = std.sync.Shared.with_mutex(state, { d => (d.settings.pin_enabled && d.settings.pin.len() > 0, d.settings.pin.clone()) })
+            if needed {
+                let given = req.header("x-goals-pin") ?? ""
+                if given != expected {
+                    return err_json(401, "pin")
+                }
+            }
+        }
+        match route {
+            ROUTE_HEALTH => http.Response.json(200, OkBody { ok: true }),
+            ROUTE_STATE => {
+                let json = std.sync.Shared.with_mutex(state, { d => std.json.encode(d) })
+                http.Response.text(200, json).with_content_type("application/json")
+            },
+            ROUTE_EXPORT => {
+                let json = std.sync.Shared.with_mutex(state, { d => std.json.encode(d) })
+                http.Response.text(200, json).with_content_type("application/json").with_header("content-disposition", "attachment; filename=\"goals-backup.json\"")
+            },
+            ROUTE_SYSTEM => http.Response.json(200, system_info(state)),
+            ROUTE_SETTINGS => match (decode_body<Settings>(req)) {
+                .Ok(p) => {
+                    let _ = std.sync.Shared.with_mutex(state, { mut d => d.settings = Settings { name: p.name.clone(), word: p.word.clone(), year: p.year, accent: p.accent.clone(), autostart: p.autostart, pin_enabled: p.pin_enabled, pin: p.pin.clone(), language: p.language.clone() } })
+                    saved_response(state)
+                }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_GOALS_ADD => match (decode_body<GoalAdd>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => goal_add(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_GOALS_UPDATE => match (decode_body<GoalUpdate>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => goal_update(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_GOALS_DELETE => match (decode_body<IdPayload>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => goal_delete(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_GOAL_MILESTONE_ADD => match (decode_body<MilestoneAdd>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => milestone_add(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_GOAL_MILESTONE_TOGGLE => match (decode_body<MilestoneRef>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => milestone_toggle(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_GOAL_MILESTONE_DELETE => match (decode_body<MilestoneRef>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => milestone_delete(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_HABITS_ADD => match (decode_body<HabitAdd>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => habit_add(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_HABITS_TOGGLE => match (decode_body<HabitToggle>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => habit_toggle(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_HABITS_DELETE => match (decode_body<IdPayload>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => habit_delete(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_EVENTS_ADD => match (decode_body<EventAdd>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => event_add(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_EVENTS_DELETE => match (decode_body<IdPayload>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => event_delete(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_MONEY_ADD => match (decode_body<TransactionAdd>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => transaction_add(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_MONEY_DELETE => match (decode_body<IdPayload>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => transaction_delete(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_MONEY_GOAL => match (decode_body<SavingsPayload>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => savings_set(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_HEALTH_SAVE => match (decode_body<HealthSave>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => health_save(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_RESET_SAVE => match (decode_body<ResetSave>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => reset_save(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_VISION_ADD => match (decode_body<VisionAdd>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => vision_add(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_VISION_DELETE => match (decode_body<IdPayload>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => vision_delete(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_FOCUS_ADD => match (decode_body<FocusAdd>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => focus_add(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_FOCUS_TOGGLE => match (decode_body<FocusToggle>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => focus_toggle(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_FOCUS_DELETE => match (decode_body<IdPayload>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => focus_delete(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_FOCUS_SET => match (decode_body<FocusSet>(req)) {
+                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => focus_set(mut d, p) }); saved_response(state) }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_IMPORT => match (decode_body<AppData>(req)) {
+                .Ok(p) => {
+                    let _ = std.sync.Shared.with_mutex(state, { mut d => d = p.clone() })
+                    saved_response(state)
+                }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_AUTOSTART => match (decode_body<AutostartPayload>(req)) {
+                .Ok(p) => {
+                    let ok = set_autostart(p.enabled)
+                    if !ok { return err_json(500, "no se pudo cambiar el inicio automático") }
+                    let _ = std.sync.Shared.with_mutex(state, { mut d => d.settings.autostart = p.enabled })
+                    saved_response(state)
+                }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_NOTIFY_SETTINGS => match (decode_body<NotifySettings>(req)) {
+                .Ok(p) => {
+                    let time_ok = hhmm_minutes(p.daily_time) >= 0
+                    if !time_ok { return err_json(400, "hora diaria inválida, usá HH:MM") }
+                    if p.events_lead > 240 { return err_json(400, "la anticipación máxima es de 240 minutos") }
+                    let _ = std.sync.Shared.with_mutex(state, { mut d => d.notify = p.clone() })
+                    saved_response(state)
+                }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_NOTIF_READ => match (decode_body<NotificationRead>(req)) {
+                .Ok(p) => {
+                    let _ = std.sync.Shared.with_mutex(state, { mut d =>
+                        for n in mut d.notifications {
+                            if p.id == 0 || n.id == p.id { n.read = true }
+                        }
+                    })
+                    saved_response(state)
+                }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_NOTIF_CLEAR => match (decode_body<EmptyPayload>(req)) {
+                .Ok(_) => {
+                    let _ = std.sync.Shared.with_mutex(state, { mut d => d.notifications.clear() })
+                    saved_response(state)
+                }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_NOTIF_TEST => match (decode_body<EmptyPayload>(req)) {
+                .Ok(_) => {
+                    let (today, hm) = local_today_hm()
+                    let at = if today.len() >= 10 { "${today} ${hm}" } else { "ahora" }
+                    let title = "Notificación de prueba"
+                    let body = "Las notificaciones de Goals están funcionando."
+                    let toast = std.sync.Shared.with_mutex(state, { mut d => {
+                        let _ = push_notification(mut d, Notification { id: 0, kind: "test", title: title.clone(), body: body.clone(), at: at.clone(), route: "hoy", read: false })
+                        d.notify.system_toasts
+                    } })
+                    let resp = saved_response(state)
+                    if toast { show_windows_toast(title, body) }
+                    resp
+                }
+                .Err(m) => err_json(400, m),
+            },
+            ROUTE_UPDATE_CHECK => http.Response.json(200, check_update()),
+            ROUTE_UPDATE_INSTALL => match (decode_body<EmptyPayload>(req)) {
+                .Ok(_) => http.Response.json(200, install_update()),
+                .Err(m) => err_json(400, m),
+            },
+            _ => err_json(404, "no existe"),
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App.Goals } {
+        let _ = std.sys.Stdio.eprintln("Goals escuchando en http://127.0.0.1:${PORT} (y en la IP de Tailscale)")
+        http.serve_with(PORT, http.ServeOptions { addr: http.ANY_ADDR, tick_ms: .Some(15_000) }, { _ => { Ticker.tick(); .Continue } })?
+    }
+}
+
+

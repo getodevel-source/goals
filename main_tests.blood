@@ -1,0 +1,211 @@
+namespace pumpum
+
+test "los hábitos se crean, se marcan y se desmarcan" {
+    provide { std.sys.Clock.Fixed } {
+        let d = default_data()
+        let before = d.habits.len()
+        habit_add(mut d, HabitAdd { title: "Test hábito", category: "Salud", color: "info" })
+        assert d.habits.len() == before + 1
+        let id = 0
+        for h in d.habits {
+            if h.title == "Test hábito" { id = h.id }
+        }
+        assert id > 0
+        habit_toggle(mut d, HabitToggle { habit_id: id, date: "2026-12-30" })
+        let done = false
+        for l in d.habit_logs {
+            if l.habit_id == id && l.date == "2026-12-30" { done = l.done }
+        }
+        assert done
+        // completar el único hábito pendiente del día genera una notificación de logro
+        let achievements: u64 = 0
+        for n in d.notifications {
+            if n.kind == "achievement" { achievements += 1 }
+        }
+        assert achievements >= 1u64
+        habit_toggle(mut d, HabitToggle { habit_id: id, date: "2026-12-30" })
+        let done2 = false
+        for l in d.habit_logs {
+            if l.habit_id == id && l.date == "2026-12-30" { done2 = l.done }
+        }
+        assert !done2
+        habit_delete(mut d, IdPayload { id })
+        for h in d.habits { assert h.id != id }
+        for l in d.habit_logs { assert l.habit_id != id }
+    }
+}
+
+test "las metas y sus hitos se actualizan y eliminan" {
+    let d = default_data()
+    let count = d.goals.len()
+    goal_add(mut d, GoalAdd { title: "Meta test", category: "Salud", due: "Anual", note: "nota" })
+    assert d.goals.len() == count + 1
+    let gid = 0
+    for g in d.goals {
+        if g.title == "Meta test" { gid = g.id }
+    }
+    assert gid > 0
+    milestone_add(mut d, MilestoneAdd { goal_id: gid, title: "Hito 1" })
+    milestone_add(mut d, MilestoneAdd { goal_id: gid, title: "Hito 2" })
+    let mid = 0
+    let total = 0
+    for g in d.goals {
+        if g.id == gid {
+            total = g.milestones.len()
+            for m in g.milestones {
+                if m.title == "Hito 1" { mid = m.id }
+            }
+        }
+    }
+    assert total == 2
+    assert mid > 0
+    provide { std.sys.Clock.Fixed } {
+        milestone_toggle(mut d, MilestoneRef { goal_id: gid, milestone_id: mid })
+    }
+    let is_done = false
+    for g in d.goals {
+        if g.id == gid {
+            for m in g.milestones {
+                if m.id == mid { is_done = m.done }
+            }
+        }
+    }
+    assert is_done
+    goal_update(mut d, GoalUpdate { id: gid, title: "Meta editada", category: "Trabajo", due: "Mensual", note: "otra", progress: 5 })
+    let updated = false
+    for g in d.goals {
+        if g.id == gid && g.title == "Meta editada" && g.category == "Trabajo" && g.progress == 5 { updated = true }
+    }
+    assert updated
+    milestone_delete(mut d, MilestoneRef { goal_id: gid, milestone_id: mid })
+    goal_delete(mut d, IdPayload { id: gid })
+    for g in d.goals { assert g.id != gid }
+}
+
+test "la prioridad del día se reemplaza y no se duplica" {
+    let d = default_data()
+    let before = d.focus.len()
+    focus_set(mut d, FocusSet { date: "2027-01-02", text: "Primera" })
+    focus_set(mut d, FocusSet { date: "2027-01-02", text: "Segunda" })
+    let count: u64 = 0
+    let text = ""
+    for f in d.focus {
+        if f.date == "2027-01-02" && f.priority {
+            count += 1
+            text = f.text.clone()
+        }
+    }
+    assert count == 1u64
+    assert text == "Segunda"
+    assert d.focus.len() == before + 1
+}
+
+test "los registros de salud y reset se hacen upsert por fecha y mes" {
+    let d = default_data()
+    let health_before = d.health.len()
+    health_save(mut d, HealthSave { date: "2026-12-30", water: 4, sleep: 7.0, mood: "Tranquila", weight: 60.5, note: "uno" })
+    health_save(mut d, HealthSave { date: "2026-12-30", water: 6, sleep: 7.5, mood: "Con energía", weight: 60.4, note: "dos" })
+    assert d.health.len() == health_before
+    let ok = false
+    for h in d.health {
+        if h.date == "2026-12-30" && h.water == 6 && h.sleep == 7.5 && h.weight == 60.4 && h.mood == "Con energía" { ok = true }
+    }
+    assert ok
+    let reset_before = d.resets.len()
+    reset_save(mut d, ResetSave { month: "2027-01", worked: "a", letting_go: "b", intention: "c", mood: "En paz", diary: "d" })
+    reset_save(mut d, ResetSave { month: "2027-01", worked: "a2", letting_go: "b2", intention: "c2", mood: "Con ganas", diary: "d2" })
+    assert d.resets.len() == reset_before + 1
+    let rok = false
+    for r in d.resets {
+        if r.month == "2027-01" && r.intention == "c2" && r.diary == "d2" { rok = true }
+    }
+    assert rok
+}
+
+test "el JSON de ida y vuelta conserva todo el estado" {
+    let d = default_data()
+    let encoded = std.json.encode(d)
+    let back = std.json.decode<AppData>(encoded) ?? default_data()
+    assert back.habits.len() == d.habits.len()
+    assert back.goals.len() == d.goals.len()
+    assert back.vision.len() == d.vision.len()
+    assert back.settings.name == d.settings.name
+    assert back.resets.len() == d.resets.len()
+    assert back.savings.target == d.savings.target
+    assert back.notifications.len() == d.notifications.len()
+    assert back.notify.daily_time == d.notify.daily_time
+}
+
+test "los recordatorios se disparan una sola vez y respetan la configuración" {
+    let d = default_data()
+    // limpiar lo que vino en la semilla para aislar
+    d.sent.clear()
+    d.notifications.clear()
+    d.events.clear()
+    d.notify.reset_enabled = false
+    // antes de la hora diaria no pasa nada
+    let early = check_due(mut d, "2027-03-10", "08:59")
+    assert early.len() == 0
+    // a la hora diaria se crea exactamente una notificación
+    let due = check_due(mut d, "2027-03-10", "09:00")
+    assert due.len() == 1
+    assert d.notifications.len() == 1
+    // el siguiente tick no la duplica
+    let again = check_due(mut d, "2027-03-10", "09:15")
+    assert again.len() == 0
+    assert d.notifications.len() == 1
+    // desactivado no genera nada
+    d.notify.daily_enabled = false
+    let off = check_due(mut d, "2027-03-11", "09:30")
+    assert off.len() == 0
+}
+
+test "los eventos avisan dentro de la anticipación configurada" {
+    let d = default_data()
+    d.sent.clear()
+    d.notifications.clear()
+    d.events.clear()
+    d.notify.daily_enabled = false
+    d.notify.reset_enabled = false
+    d.notify.events_lead = 30
+    d.events.push(Event { id: 9001, date: "2027-03-10", time: "14:00", title: "Cena", color: "gold" })
+    // 13:00 → faltan 60 min, fuera de la ventana de 30
+    let none = check_due(mut d, "2027-03-10", "13:00")
+    assert none.len() == 0
+    // 13:30 → faltan 30, avisa
+    let some = check_due(mut d, "2027-03-10", "13:30")
+    assert some.len() == 1
+    assert d.notifications.len() == 1
+    // 13:45 → ya avisó, no repite
+    let again = check_due(mut d, "2027-03-10", "13:45")
+    assert again.len() == 0
+    // 14:00 → es ahora, pero ya estaba avisado
+    let now = check_due(mut d, "2027-03-10", "14:00")
+    assert now.len() == 0
+}
+
+test "el reset mensual avisa el último día a partir de las 18:00" {
+    let d = default_data()
+    d.sent.clear()
+    d.notifications.clear()
+    d.events.clear()
+    d.notify.daily_enabled = false
+    d.notify.events_enabled = false
+    // 30 de marzo no es último día
+    let not_last = check_due(mut d, "2027-03-30", "18:30")
+    assert not_last.len() == 0
+    // 31 de marzo a las 17:59 todavía no
+    let too_early = check_due(mut d, "2027-03-31", "17:59")
+    assert too_early.len() == 0
+    // 31 de marzo a las 18:00 sí, y una sola vez
+    let due = check_due(mut d, "2027-03-31", "18:00")
+    assert due.len() == 1
+    assert d.notifications.len() == 1
+    let again = check_due(mut d, "2027-03-31", "19:00")
+    assert again.len() == 0
+    // febrero de 2028 es bisiesto: el 28 no avisa, el 29 sí
+    let feb28 = check_due(mut d, "2028-02-28", "18:00")
+    assert feb28.len() == 0
+    let feb29 = check_due(mut d, "2028-02-29", "18:00")
+    assert feb29.len() == 1
+}

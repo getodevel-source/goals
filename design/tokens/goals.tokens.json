@@ -1,0 +1,218 @@
+{
+  "$schema": "https://www.designtokens.org/schemas/2025.10/format.json",
+  "Goals": {
+    "$extensions": {
+      "dev.bleed.collection": {"id":"n_313069953cc86fe6:2","name":"Goals","defaultMode":"m1","modes":[{"id":"m1","name":"Default"}]}
+    },
+    "alerta": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[1,0.721569,0.329412],"alpha":1,"hex":"#ffb854"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:21","name":"alerta"}
+      }
+    },
+    "bg-1": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.356863,0.258824,0.85098],"alpha":1,"hex":"#5b42d9"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:24","name":"bg-1"}
+      }
+    },
+    "bg-2": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.615686,0.458824,1],"alpha":1,"hex":"#9d75ff"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:25","name":"bg-2"}
+      }
+    },
+    "bg-3": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.890196,0.607843,0.937255],"alpha":1,"hex":"#e39bef"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:26","name":"bg-3"}
+      }
+    },
+    "blanco": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[1,1,1],"alpha":1,"hex":"#ffffff"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:19","name":"blanco"}
+      }
+    },
+    "crema-50": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.984314,0.964706,0.92549],"alpha":1,"hex":"#fbf6ec"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:14","name":"crema-50"}
+      }
+    },
+    "electric-lilac": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.615686,0.458824,1],"alpha":1,"hex":"#9d75ff"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:2803","name":"electric-lilac"}
+      }
+    },
+    "exito": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.203922,0.658824,0.32549],"alpha":1,"hex":"#34a853"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:20","name":"exito"}
+      }
+    },
+    "goal-emerald": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.203922,0.658824,0.32549],"alpha":1,"hex":"#34a853"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:2805","name":"goal-emerald"}
+      }
+    },
+    "info": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.368627,0.560784,0.796078],"alpha":1,"hex":"#5e8fcb"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:23","name":"info"}
+      }
+    },
+    "lavanda-100": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.929412,0.905882,0.984314],"alpha":1,"hex":"#ede7fb"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:7","name":"lavanda-100"}
+      }
+    },
+    "lavanda-200": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.788235,0.721569,0.941176],"alpha":1,"hex":"#c9b8f0"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:6","name":"lavanda-200"}
+      }
+    },
+    "lavanda-300": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.615686,0.458824,1],"alpha":1,"hex":"#9d75ff"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:5","name":"lavanda-300"}
+      }
+    },
+    "lavanda-500": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.356863,0.258824,0.85098],"alpha":1,"hex":"#5b42d9"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:3","name":"lavanda-500"}
+      }
+    },
+    "lavanda-700": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.290196,0.184314,0.721569],"alpha":1,"hex":"#4a2fb8"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:4","name":"lavanda-700"}
+      }
+    },
+    "linea": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.913725,0.901961,0.956863],"alpha":1,"hex":"#e9e6f4"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:2807","name":"linea"}
+      }
+    },
+    "peligro": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.831373,0.415686,0.494118],"alpha":1,"hex":"#d46a7e"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:22","name":"peligro"}
+      }
+    },
+    "rosa-200": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.972549,0.862745,0.901961],"alpha":1,"hex":"#f8dce6"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:13","name":"rosa-200"}
+      }
+    },
+    "rosa-300": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.956863,0.780392,0.843137],"alpha":1,"hex":"#f4c7d7"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:12","name":"rosa-300"}
+      }
+    },
+    "salvia-100": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.894118,0.941176,0.901961],"alpha":1,"hex":"#e4f0e6"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:11","name":"salvia-100"}
+      }
+    },
+    "salvia-200": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.717647,0.827451,0.741176],"alpha":1,"hex":"#b7d3bd"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:10","name":"salvia-200"}
+      }
+    },
+    "salvia-400": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.498039,0.658824,0.541176],"alpha":1,"hex":"#7fa88a"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:9","name":"salvia-400"}
+      }
+    },
+    "salvia-600": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.368627,0.541176,0.419608],"alpha":1,"hex":"#5e8a6b"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:8","name":"salvia-600"}
+      }
+    },
+    "snow-cream": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.968627,0.960784,0.988235],"alpha":1,"hex":"#f7f5fc"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:2806","name":"snow-cream"}
+      }
+    },
+    "summit-violet": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.356863,0.258824,0.85098],"alpha":1,"hex":"#5b42d9"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:2802","name":"summit-violet"}
+      }
+    },
+    "sunrise-gold": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[1,0.721569,0.329412],"alpha":1,"hex":"#ffb854"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:2804","name":"sunrise-gold"}
+      }
+    },
+    "tinta-300": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.54902,0.52549,0.65098],"alpha":1,"hex":"#8c86a6"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:18","name":"tinta-300"}
+      }
+    },
+    "tinta-500": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.431373,0.376471,0.533333],"alpha":1,"hex":"#6e6088"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:17","name":"tinta-500"}
+      }
+    },
+    "tinta-700": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.294118,0.227451,0.52549],"alpha":1,"hex":"#4b3a86"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:16","name":"tinta-700"}
+      }
+    },
+    "tinta-900": {
+      "$type": "color",
+      "$value": {"colorSpace":"srgb","components":[0.129412,0.082353,0.27451],"alpha":1,"hex":"#211546"},
+      "$extensions": {
+        "dev.bleed.meta": {"id":"n_313069953cc86fe6:15","name":"tinta-900"}
+      }
+    }
+  }
+}

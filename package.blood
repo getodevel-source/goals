@@ -1,0 +1,19 @@
+Package {
+    name: "pumpum"
+    version: "0.3.0"
+    entry: "pumpum.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+    windows: Windows {
+        icon: "web/assets/icons/goals.ico"
+        product: "Goals"
+        description: "Goals — planner personal"
+        company: "Goals"
+    }
+}

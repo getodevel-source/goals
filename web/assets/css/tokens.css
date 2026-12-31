@@ -1,0 +1,79 @@
+/* Goals design tokens — exported from Bleed (collection "Goals") + semantic layer. */
+
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 400; font-display: swap; src: url('../fonts/poppins-400.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 500; font-display: swap; src: url('../fonts/poppins-500.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 600; font-display: swap; src: url('../fonts/poppins-600.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 700; font-display: swap; src: url('../fonts/poppins-700.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-weight: 800; font-display: swap; src: url('../fonts/poppins-800.woff2') format('woff2'); }
+@font-face { font-family: 'Fraunces'; font-style: normal; font-weight: 500; font-display: swap; src: url('../fonts/fraunces-500.woff2') format('woff2'); }
+@font-face { font-family: 'Fraunces'; font-style: normal; font-weight: 600; font-display: swap; src: url('../fonts/fraunces-600.woff2') format('woff2'); }
+@font-face { font-family: 'Fraunces'; font-style: normal; font-weight: 700; font-display: swap; src: url('../fonts/fraunces-700.woff2') format('woff2'); }
+
+:root {
+  /* Bleed tokens */
+  --goals-summit-violet: #5b42d9;
+  --goals-electric-lilac: #9d75ff;
+  --goals-sunrise-gold: #ffb854;
+  --goals-goal-emerald: #34a853;
+  --goals-snow-cream: #f7f5fc;
+  --goals-lavanda-100: #ede7fb;
+  --goals-lavanda-200: #c9b8f0;
+  --goals-lavanda-300: #9d75ff;
+  --goals-lavanda-500: #5b42d9;
+  --goals-lavanda-700: #4a2fb8;
+  --goals-rosa-200: #f8dce6;
+  --goals-rosa-300: #f4c7d7;
+  --goals-salvia-100: #e4f0e6;
+  --goals-salvia-200: #b7d3bd;
+  --goals-salvia-400: #7fa88a;
+  --goals-salvia-600: #5e8a6b;
+  --goals-crema-50: #fbf6ec;
+  --goals-tinta-300: #8c86a6;
+  --goals-tinta-500: #6e6088;
+  --goals-tinta-700: #4b3a86;
+  --goals-tinta-900: #211546;
+  --goals-linea: #e9e6f4;
+  --goals-info: #5e8fcb;
+  --goals-peligro: #d46a7e;
+  --goals-exito: #34a853;
+
+  /* Semantic */
+  --font-ui: 'Poppins', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+
+  --ink: #211546;
+  --ink-2: #4b3a86;
+  --ink-3: #6e6088;
+  --ink-4: #8c86a6;
+  --line: rgba(33, 21, 70, 0.08);
+
+  --accent: #5b42d9;
+  --accent-2: #9d75ff;
+  --gold: #ffb854;
+  --emerald: #34a853;
+  --rose: #f4c7d7;
+  --info: #5e8fcb;
+
+  --glass: rgba(255, 255, 255, 0.5);
+  --glass-strong: rgba(255, 255, 255, 0.74);
+  --glass-soft: rgba(255, 255, 255, 0.32);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --shadow: 0 12px 32px rgba(33, 21, 70, 0.10);
+  --shadow-lg: 0 18px 44px rgba(33, 21, 70, 0.14);
+  --shadow-sm: 0 6px 18px rgba(33, 21, 70, 0.08);
+
+  --r-xs: 10px;
+  --r-sm: 14px;
+  --r-md: 18px;
+  --r-lg: 24px;
+  --r-xl: 28px;
+  --r-2xl: 32px;
+  --pill: 999px;
+  --gap: 20px;
+}
+
+[data-accent="lilac"] { --accent: #8b63f5; --accent-2: #5b42d9; }
+[data-accent="gold"] { --accent: #d98a1c; --accent-2: #ffb854; }
+[data-accent="emerald"] { --accent: #248a45; --accent-2: #4cc16e; }
+[data-accent="rose"] { --accent: #c2547a; --accent-2: #f4c7d7; }
+[data-accent="summit"] { --accent: #5b42d9; --accent-2: #9d75ff; }
