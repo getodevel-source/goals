@@ -1,0 +1,514 @@
+namespace goals_ui
+
+// Goals — prototipo de la app 100% en Blood con pkg/ui (ventana nativa, sin navegador).
+// Reutiliza los mismos structs y la misma lógica de mutación que main.blood del proyecto real.
+// Los datos se leen y escriben en data/goals.json (copia local del prototipo).
+
+// ---------------- datos (mismos structs que main.blood) ----------------
+@derive(std.Json)
+pub struct Settings {
+    pub name: str,
+    pub word: str,
+    pub year: u64,
+    pub accent: str,
+    pub autostart: bool,
+    pub pin_enabled: bool,
+    pub pin: str,
+    pub language: str,
+}
+
+@derive(std.Json)
+pub struct Goal {
+    pub id: u64,
+    pub title: str,
+    pub category: str,
+    pub progress: u64,
+    pub due: str,
+    pub note: str,
+    pub milestones: Vec<Milestone>,
+}
+
+@derive(std.Json)
+pub struct Milestone {
+    pub id: u64,
+    pub title: str,
+    pub done: bool,
+}
+
+@derive(std.Json)
+pub struct Habit {
+    pub id: u64,
+    pub title: str,
+    pub category: str,
+    pub color: str,
+}
+
+@derive(std.Json)
+pub struct HabitLog {
+    pub habit_id: u64,
+    pub date: str,
+    pub done: bool,
+}
+
+@derive(std.Json)
+pub struct FocusTask {
+    pub id: u64,
+    pub date: str,
+    pub text: str,
+    pub done: bool,
+    pub priority: bool,
+}
+
+@derive(std.Json)
+pub struct AppData {
+    pub settings: Settings,
+    pub goals: Vec<Goal>,
+    pub habits: Vec<Habit>,
+    pub habit_logs: Vec<HabitLog>,
+    pub focus: Vec<FocusTask>,
+    pub next_id: u64,
+}
+
+// ---------------- paleta Goals ----------------
+const VIOLET: u32 = 0x5B42D9
+const VIOLET_DARK: u32 = 0x4A2FB8
+const LINEA: u32 = 0xE9E6F4
+const LILAC: u32 = 0x9D75FF
+const EMERALD: u32 = 0x34A853
+const INK: u32 = 0x211546
+const MUTED: u32 = 0x6E6088
+const SNOW: u32 = 0xF7F5FC
+
+priv fn c(hex: u32, a: f32) -> ui.Color { ui.Color.from_rgb(hex, a) }
+
+priv fn data_path() -> str needs { std.sys.Env } {
+    std.sys.Env.var("GOALS_UI_HOME") ?? "C:/Users/juans/AppData/Local/Temp/opencode/goals-ui"
+}
+
+priv fn load_data() -> AppData needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let path = "${data_path()}/data/goals.json"
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+    match (try std.json.decode<AppData>(text)) {
+        .Ok(d) => d,
+        .Err(_) => {
+            let _ = std.sys.Stdio.eprintln("goals_ui: no se pudo leer data/goals.json; se usa estado vacío")
+            AppData {
+                settings: Settings { name: "Camila", word: "Optimista", year: 2027, accent: "summit", autostart: false, pin_enabled: false, pin: "", language: "es-LA" },
+                goals: [], habits: [], habit_logs: [], focus: [], next_id: 1,
+            }
+        },
+    }
+}
+
+priv fn save_data(d: AppData) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let dir = "${data_path()}/data"
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+    match (try std.sys.Fs.write_atomic("${dir}/goals.json", std.bytes.of_str(std.json.encode(d)))) {
+        .Ok(_) => true,
+        .Err(_) => {
+            let _ = std.sys.Stdio.eprintln("goals_ui: no se pudo guardar data/goals.json")
+            false
+        },
+    }
+}
+
+priv fn local_today() -> str needs { std.sys.Clock } {
+    match (try std.time.local(std.sys.Clock.wall())) {
+        .Ok(dt) => std.time.format_civil(dt, "%F"),
+        .Err(_) => "2026-12-31",
+    }
+}
+
+// ---------------- lógica pura (misma que main.blood) ----------------
+priv fn habit_toggle(mut d: AppData, habit_id: u64, date: str) {
+    let found = false
+    for log in mut d.habit_logs {
+        if log.habit_id == habit_id && log.date == date {
+            log.done = !log.done
+            found = true
+        }
+    }
+    if !found {
+        d.habit_logs.push(HabitLog { habit_id, date: date.clone(), done: true })
+    }
+}
+
+priv fn habit_done(d: AppData, habit_id: u64, date: str) -> bool {
+    for log in d.habit_logs {
+        if log.habit_id == habit_id && log.date == date { return log.done }
+    }
+    false
+}
+
+priv fn habits_done_count(d: AppData, date: str) -> u64 {
+    let n: u64 = 0
+    for h in d.habits {
+        if habit_done(d, h.id, date) { n += 1 }
+    }
+    n
+}
+
+priv fn focus_add(mut d: AppData, text: str, date: str) {
+    let id = d.next_id
+    d.next_id += 1
+    d.focus.push(FocusTask { id, date: date.clone(), text: text.clone(), done: false, priority: true })
+}
+
+priv fn focus_priority(d: AppData, date: str) -> Option<FocusTask> {
+    for f in d.focus {
+        if f.date == date && f.priority && !f.done { return .Some(f.clone()) }
+    }
+    .None
+}
+
+priv fn focus_pending(d: AppData, date: str) -> u64 {
+    let n: u64 = 0
+    for f in d.focus {
+        if f.date == date && !f.priority && !f.done { n += 1 }
+    }
+    n
+}
+
+priv fn goal_progress(g: Goal) -> f32 {
+    let total = g.milestones.len()
+    if total == 0 { return 0.0 }
+    let done: u64 = 0
+    for m in g.milestones {
+        if m.done { done += 1 }
+    }
+    done.to_f32() / total.to_f32()
+}
+
+// ---------------- ui ----------------
+@derive(Copy, Eq, Show)
+enum Screen { Hoy, Metas }
+
+enum Msg {
+    Nav(Screen)
+    HabitToggle(u64)
+    FocusAdd(ui.FieldChange)
+    FocusSubmit
+}
+
+struct Model {
+    data: AppData,
+    screen: Screen,
+    focus_field: ui.TextField,
+    today: str,
+}
+
+priv fn nav_item(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 0.0),
+        radius: 12.0,
+        font: ui.Font.aligned(13.5, ui.FACE_MEDIUM, .Center),
+        bg: .Some(if active { c(VIOLET, 0.12) } else { c(VIOLET, 0.0) }),
+        hover_bg: .Some(c(0xEDE7FB, 0.9)),
+        color: .Some(if active { c(VIOLET, 1.0) } else { c(INK, 0.78) }),
+        hover_color: .Some(c(VIOLET, 1.0)),
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 40.0 }, st, move msg)
+}
+
+priv fn sidebar(m: Model, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style {
+        bg: .Some(c(0xFFFFFF, 0.92)),
+        border_w: 1.0,
+        border: .Some(c(VIOLET, 0.10)),
+        radius: 24.0,
+        pad: ui.Insets.all(16.0),
+        shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.08,
+    })
+    v.col("sidebar-card", ui.Box { w: .Fixed { pt: 232.0 }, h: .Fill, style: card, gap: 4.0 }) { mut v =>
+        v.row("brand", ui.Box { h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+            let logo = v.style(ui.Style { radius: 11.0, bg: .Some(c(VIOLET, 1.0)) })
+            v.rect("logo", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, style: logo })
+            let bst = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_BOLD), color: .Some(c(INK, 1.0)) })
+            v.text("brand-name", "Goals", bst)
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: 10.0 })
+        nav_item(mut v, "nav-hoy", "Hoy", m.screen is .Hoy, .Nav(.Hoy))
+        nav_item(mut v, "nav-metas", "Metas", m.screen is .Metas, .Nav(.Metas))
+        v.spacer("gap2", .Fill, .Fixed { pt: 1.0 })
+        let div = v.style(ui.Style { bg: .Some(c(VIOLET, 0.10)) })
+        v.rect("div", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: div })
+        v.spacer("gap3", .Fill, .Fixed { pt: 8.0 })
+        v.row("user", ui.Box { h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+            let av = v.style(ui.Style { corners: .Circle, bg: .Some(c(VIOLET, 1.0)) })
+            v.row("av", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, style: av, align: .Center, justify: .Center }) { mut v =>
+                let t = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(c(0xFFFFFF, 1.0)) })
+                v.text("ini", m.data.settings.name[0..1].clone(), t)
+            }
+            v.col("who", ui.Box { h: .Hug, gap: 0.0, w: .Fill }) { mut v =>
+                let n = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(c(INK, 1.0)) })
+                v.text("name", m.data.settings.name.clone(), n)
+                let sub = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(c(MUTED, 1.0)) })
+                v.text("sub", "Nivel 2 · 250 puntos", sub)
+            }
+        }
+    }
+}
+
+priv fn stat_pill(mut v: ui.View<Msg>, key: str, text: str) {
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 0.0), radius: 15.0,
+        bg: .Some(c(0xFFFFFF, 0.85)),
+        border_w: 1.0, border: .Some(c(LINEA, 1.0)),
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center),
+        color: .Some(c(INK, 0.9)),
+    })
+    v.button_box(key, text, .Hug, .Fixed { pt: 30.0 }, st, move .Nav(.Hoy))
+}
+
+priv fn card_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(c(0xFFFFFF, 0.86)),
+        border_w: 1.0, border: .Some(c(0xFFFFFF, 0.9)),
+        radius: 22.0, pad: ui.Insets.all(22.0),
+        shadow_blur: 26.0, shadow_dy: 10.0, shadow_alpha: 0.07,
+    })
+}
+
+priv fn section_label(mut v: ui.View<Msg>, _text: str) -> ui.StyleId {
+    v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD),
+        color: .Some(c(VIOLET, 0.85)),
+    })
+}
+
+priv fn title_style(mut v: ui.View<Msg>, pt: f32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(pt, ui.FACE_BOLD), color: .Some(c(INK, 1.0)) })
+}
+
+priv fn body_style(mut v: ui.View<Msg>, pt: f32, color: u32, alpha: f32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(pt, ui.FACE_REGULAR), color: .Some(c(color, alpha)) })
+}
+
+priv fn draw_hoy(m: Model, mut v: ui.View<Msg>) {
+    let today = m.today.clone()
+    let done = habits_done_count(m.data, today)
+    let total = m.data.habits.len()
+    let pending = focus_pending(m.data, today)
+    v.col("hoy", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        // header
+        v.row("head", ui.Box { w: .Fill, h: .Hug, align: .End }) { mut v =>
+            v.col("head-l", ui.Box { h: .Hug, gap: 4.0, w: .Fill }) { mut v =>
+                let s = section_label(mut v, "DICIEMBRE DE 2026")
+                v.text("month", "DICIEMBRE DE 2026", s)
+                let t = title_style(mut v, 32.0)
+                v.text("hello", "Buenas tardes, ${m.data.settings.name}", t)
+                let b = body_style(mut v, 13.0, INK, 0.75)
+                v.text("word", "Tu palabra para ${m.data.settings.year} es ${m.data.settings.word}", b)
+                let d = body_style(mut v, 12.5, MUTED, 1.0)
+                v.text("date", "Hoy, ${m.today}", d)
+            }
+            v.row("pills", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                stat_pill(mut v, "p1", "5 días de racha")
+                stat_pill(mut v, "p2", "250 puntos")
+                stat_pill(mut v, "p3", "Nivel 2")
+            }
+        }
+
+        // camino del mes
+        let path_card = card_style(mut v)
+        v.row("path", ui.Box { w: .Fill, h: .Hug, style: path_card, align: .Center, gap: 20.0 }) { mut v =>
+            v.col("path-l", ui.Box { h: .Hug, gap: 6.0, w: .Fill }) { mut v =>
+                let s = section_label(mut v, "TU CAMINO ESTE MES")
+                v.text("path-lbl", "TU CAMINO ESTE MES", s)
+                let t = title_style(mut v, 24.0)
+                v.text("path-title", "13% del camino recorrido", t)
+                let b = body_style(mut v, 13.0, MUTED, 1.0)
+                v.text("path-sub", "Te faltan 8 marcas para completar tu semana.", b)
+                let track = v.style(ui.Style { radius: 5.0, bg: .Some(c(VIOLET, 0.12)) })
+                v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 10.0 }, style: track }) { mut v =>
+                    let fill = v.style(ui.Style { radius: 5.0, bg: .Some(c(VIOLET, 1.0)) })
+                    v.rect("fill", ui.Box { w: .Fixed { pt: 88.0 }, h: .Fixed { pt: 10.0 }, style: fill })
+                }
+            }
+            let art = v.style(ui.Style { radius: 26.0, bg: .Some(c(LILAC, 1.0)) })
+            v.rect("art", ui.Box { w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 120.0 }, style: art })
+        }
+
+        // prioridad + agregar rápido
+        v.row("mid", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+            let pr_card = card_style(mut v)
+            v.col("prio", ui.Box { w: .Fixed { pt: 430.0 }, h: .Hug, style: pr_card, gap: 8.0 }) { mut v =>
+                let s = section_label(mut v, "PRIORIDAD DE HOY")
+                v.text("prio-lbl", "PRIORIDAD DE HOY", s)
+                let t = title_style(mut v, 20.0)
+                match focus_priority(m.data, today.clone()) {
+                    .Some(f) => {
+                        v.text("prio-title", f.text.clone(), t)
+                        let b = body_style(mut v, 12.5, MUTED, 1.0)
+                        v.text("prio-sub", "${pending} tareas más para hoy", b)
+                    },
+                    .None => {
+                        v.text("prio-title", "¿Cuál es la única cosa que más importa hoy?", t)
+                        let b = body_style(mut v, 12.5, MUTED, 1.0)
+                        v.text("prio-sub", "Agregá tareas para armar tu día", b)
+                    },
+                }
+            }
+            let q_card = card_style(mut v)
+            v.col("quick", ui.Box { w: .Fill, h: .Hug, style: q_card, gap: 10.0 }) { mut v =>
+                let t = title_style(mut v, 17.0)
+                v.text("q-title", "Agregar rápido", t)
+                let b = body_style(mut v, 12.5, MUTED, 1.0)
+                v.text("q-sub", "Una idea, una tarea o un pendiente en un segundo", b)
+                v.row("q-row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let fst = v.style(ui.Style {
+                        radius: 20.0,
+                        bg: .Some(c(0xFFFFFF, 1.0)), border_w: 1.0, border: .Some(c(VIOLET, 0.18)),
+                        pad: ui.Insets.xy(16.0, 8.0),
+                        font: ui.Font.sized(13.0, ui.FACE_REGULAR),
+                        color: .Some(c(INK, 1.0)),
+                    })
+                    v.text_field("q-field", "", m.focus_field, ui.FieldSpec { style: fst, h: .Fixed { pt: 40.0 } }, |move ch| .FocusAdd(move ch))
+                    let bst = v.style(ui.Style {
+                        radius: 20.0,
+                        pad: ui.Insets.xy(18.0, 0.0),
+                        bg: .Some(c(VIOLET, 1.0)), hover_bg: .Some(c(VIOLET_DARK, 1.0)),
+                        color: .Some(c(0xFFFFFF, 1.0)),
+                        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center),
+                    })
+                    v.button_box("q-add", "Agregar", .Hug, .Fixed { pt: 40.0 }, bst, move .FocusSubmit)
+                }
+            }
+        }
+
+        // hábitos de hoy
+        let h_card = card_style(mut v)
+        v.col("habits", ui.Box { w: .Fill, h: .Hug, style: h_card, gap: 4.0 }) { mut v =>
+            v.row("h-head", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                let t = title_style(mut v, 17.0)
+                v.text("h-title", "Hábitos de hoy", t)
+                v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+                let b = body_style(mut v, 12.0, MUTED, 1.0)
+                v.text("h-count", "${done} de ${total} completados", b)
+            }
+            for i in 0..m.data.habits.len() {
+                let h = m.data.habits[i]
+                let is_done = habit_done(m.data, h.id, today.clone())
+                let row_st = v.style(ui.Style {
+                    radius: 12.0,
+                    pad: ui.Insets.xy(10.0, 0.0),
+                    hover_bg: .Some(c(0xF7F5FC, 1.0)),
+                })
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, style: row_st, align: .Center, gap: 12.0 }) { mut v =>
+                    v.on_click(.HabitToggle(h.id))
+                    let dot = v.style(ui.Style {
+                        corners: .Circle,
+                        border_w: 1.5,
+                        border: .Some(if is_done { c(EMERALD, 1.0) } else { c(VIOLET, 0.35) }),
+                        bg: .Some(if is_done { c(EMERALD, 1.0) } else { c(0xFFFFFF, 0.0) }),
+                    })
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: dot })
+                    let ht = v.style(ui.Style {
+                        font: ui.Font.sized(13.5, ui.FACE_MEDIUM),
+                        color: .Some(if is_done { c(MUTED, 0.8) } else { c(INK, 1.0) }),
+                    })
+                    v.text("t", h.title.clone(), ht)
+                    v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+                    let cat = body_style(mut v, 11.5, MUTED, 0.9)
+                    v.text("cat", h.category.clone(), cat)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_metas(m: Model, mut v: ui.View<Msg>) {
+    v.col("metas", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+        let s = section_label(mut v, "METAS DEL AÑO")
+        v.text("lbl", "METAS DEL AÑO", s)
+        let t = title_style(mut v, 32.0)
+        v.text("title", "Tus metas", t)
+        for i in 0..m.data.goals.len() {
+            let g = m.data.goals[i]
+            let pct = goal_progress(g)
+            let card = card_style(mut v)
+            v.col_ix(i, ui.Box { w: .Fill, h: .Hug, style: card, gap: 8.0 }) { mut v =>
+                v.row("g-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                    let gt = title_style(mut v, 18.0)
+                    v.text("g-title", g.title.clone(), gt)
+                    v.spacer("sp", .Fill, .Fixed { pt: 1.0 })
+                    let pct_i = (pct * 100.0).to_u64()
+                    let bt = v.style(ui.Style {
+                        pad: ui.Insets.xy(10.0, 4.0), radius: 12.0,
+                        bg: .Some(c(VIOLET, 0.10)),
+                        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD), color: .Some(c(VIOLET, 1.0)),
+                    })
+                    v.text("pct", "${pct_i}%", bt)
+                }
+                let b = body_style(mut v, 12.5, MUTED, 1.0)
+                v.text("g-sub", "${g.category} · ${g.milestones.len()} hitos · ${g.due}", b)
+                let track = v.style(ui.Style { radius: 4.0, bg: .Some(c(VIOLET, 0.12)) })
+                v.row("g-track", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, style: track }) { mut v =>
+                    let w = if pct <= 0.0 { 0.0 } else { pct * 600.0 }
+                    let fill = v.style(ui.Style { radius: 4.0, bg: .Some(c(EMERALD, 1.0)) })
+                    v.rect("g-fill", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 8.0 }, style: fill })
+                }
+                for j in 0..g.milestones.len() {
+                    let ms = g.milestones[j]
+                    let mt = v.style(ui.Style {
+                        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
+                        color: .Some(if ms.done { c(MUTED, 0.8) } else { c(INK, 0.9) }),
+                    })
+                    v.text("ms", if ms.done { "✓  ${ms.title}" } else { "○  ${ms.title}" }, mt)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw(m: Model, mut v: ui.View<Msg>) {
+    // fondo claro (ui.run abre la ventana con tema oscuro; pintamos encima)
+    v.stack("root", ui.Box.fill()) { mut v =>
+        let bg = v.style(ui.Style { bg: .Some(c(SNOW, 1.0)) })
+        v.rect("bg", ui.Box { style: bg, w: .Fill, h: .Fill })
+        let wash = v.style(ui.Style { bg: .Some(c(LILAC, 0.10)) })
+        v.rect("wash", ui.Box { w: .Fill, h: .Fixed { pt: 360.0 }, style: wash })
+        let pad = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+        v.row("padded", ui.Box { w: .Fill, h: .Fill, style: pad, gap: 20.0 }) { mut v =>
+            sidebar(m, mut v)
+            let sc = v.style(ui.Style { pad: ui.Insets.all(6.0) })
+            v.scroll("content", ui.Box { w: .Fill, h: .Fill, style: sc }) { mut v =>
+                match m.screen {
+                    .Hoy => draw_hoy(m, mut v),
+                    .Metas => draw_metas(m, mut v),
+                }
+            }
+        }
+    }
+}
+
+priv fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    match move msg {
+        .Nav(s) => { m.screen = s }
+        .HabitToggle(id) => {
+            habit_toggle(mut m.data, id, m.today.clone())
+            let _ = save_data(m.data)
+        }
+        .FocusAdd(change) => {
+            let _ = m.focus_field.apply_change(change)
+        }
+        .FocusSubmit => {
+            let text = m.focus_field.value.clone()
+            if text.trim().len() > 0 {
+                focus_add(mut m.data, text.trim().clone(), m.today.clone())
+                m.focus_field.set("")
+                let _ = save_data(m.data)
+            }
+        }
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let today = local_today()
+        let data = load_data()
+        let model = Model { data, screen: .Hoy, focus_field: ui.TextField {}, today }
+        ui.run("Goals — 100% Blood", 1280.0, 860.0, move model, draw, on)
+    }
+}
