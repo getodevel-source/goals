@@ -4,7 +4,7 @@ namespace pumpum
 // Entry: pumpum.main. Serves web/ static files and a JSON API on 127.0.0.1 + all interfaces.
 
 const PORT: u16 = 8787
-const VERSION: str = "0.3.1"
+const VERSION: str = "0.3.2"
 const PUBLIC_URL: str = "https://geto-1.taile47ce8.ts.net:8444"
 const UPDATE_REPO: str = "getodevel-source/goals"
 
@@ -439,7 +439,7 @@ Start-Process -FilePath (Join-Path $Dest 'goals.exe') -WorkingDirectory $Dest -W
         raw_win_args: .None,
     }
     // detached: la respuesta HTTP vuelve enseguida y el script aplica la actualización en segundo plano
-    let launched = match (try std.sys.spawn_io(apply_cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })) {
+    let launched = match (try std.sys.spawn_io(apply_cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })) {
         .Ok(child) => match std.sys.IoChild.detach(move child) {
             std.Result.Ok { value } => {
                 let _ = value
