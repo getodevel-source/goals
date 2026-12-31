@@ -70,7 +70,7 @@ Instalación para alguien nuevo: descomprimir el zip, ejecutar `install.ps1` (co
 
 Actualización desde la app (Configuración → **Actualizaciones** → “Buscar actualización”):
 
-- `GET /api/update/check` consulta `https://api.github.com/repos/getodevel-source/goals/releases/latest` con `curl.exe`, extrae el tag y el asset `Goals-<latest>-windows-x86_64.zip`.
+- `GET /api/update/check` sigue el redirect de `https://github.com/getodevel-source/goals/releases/latest` con `curl.exe` (sin la API de GitHub, así no lo afecta el rate limit de 60 req/h por IP), extrae el tag y arma la URL del asset `Goals-<latest>-windows-x86_64.zip`.
 - `POST /api/update/install` descarga el zip y `SHA256SUMS.txt` a `data/updates/<ver>/`, verifica el SHA-256 localmente (`std.crypto.sha256`), descomprime con `tar.exe`, escribe `data/updates/apply-update.ps1` y lo lanza: el script detiene `goals`, copia los archivos nuevos sobre la carpeta de la app y reinicia `goals.exe`; el frontend hace polling de `/api/health` y recarga.
 - Si no hay red o no hay release nueva, el endpoint responde con `error` o `available:false` sin romper la UI.
 
