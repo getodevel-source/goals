@@ -1,11 +1,11 @@
-namespace goals_app
+namespace pumpum.app
 
 // Tests de la app nativa: round-trip JSON completo (S7), toggles de hábitos e hitos,
 // y persistencia real sobre un directorio temporal vía GOALS_HOME (nunca toca data/ del repo).
 
-fn full_fixture() -> AppData {
-    AppData {
-        settings: Settings {
+fn full_fixture() -> pumpum.domain.AppData {
+    pumpum.domain.AppData {
+        settings: pumpum.domain.Settings {
             name: "Camila",
             word: "Optimista",
             year: 2027,
@@ -16,7 +16,7 @@ fn full_fixture() -> AppData {
             language: "es-LA",
         },
         goals: [
-            Goal {
+            pumpum.domain.Goal {
                 id: 101,
                 title: "Correr una media maratón",
                 category: "Salud",
@@ -24,29 +24,29 @@ fn full_fixture() -> AppData {
                 due: "Anual",
                 note: "Entrenar 4 veces por semana",
                 milestones: [
-                    Milestone { id: 111, title: "Correr 5 km sin parar", done: true },
-                    Milestone { id: 112, title: "Completar 10 km", done: false },
+                    pumpum.domain.Milestone { id: 111, title: "Correr 5 km sin parar", done: true },
+                    pumpum.domain.Milestone { id: 112, title: "Completar 10 km", done: false },
                 ],
             },
         ],
         habits: [
-            Habit { id: 1, title: "Beber 2L de agua", category: "Salud", color: "info" },
+            pumpum.domain.Habit { id: 1, title: "Beber 2L de agua", category: "Salud", color: "info" },
         ],
         habit_logs: [
-            HabitLog { habit_id: 1, date: "2027-01-02", done: true },
+            pumpum.domain.HabitLog { habit_id: 1, date: "2027-01-02", done: true },
         ],
         events: [
-            Event { id: 201, date: "2027-01-05", time: "09:00", title: "Cierre de trimestre", color: "emerald" },
+            pumpum.domain.Event { id: 201, date: "2027-01-05", time: "09:00", title: "Cierre de trimestre", color: "emerald" },
         ],
         transactions: [
-            Transaction { id: 301, date: "2027-01-01", title: "Sueldo enero", category: "Ingreso", flow: "income", amount: 820000 },
-            Transaction { id: 302, date: "2027-01-03", title: "Alquiler", category: "Hogar", flow: "expense", amount: -310000 },
+            pumpum.domain.Transaction { id: 301, date: "2027-01-01", title: "Sueldo enero", category: "Ingreso", flow: "income", amount: 820000 },
+            pumpum.domain.Transaction { id: 302, date: "2027-01-03", title: "Alquiler", category: "Hogar", flow: "expense", amount: -310000 },
         ],
         health: [
-            HealthDay { date: "2027-01-02", water: 6, sleep: 7.5, mood: "Con energía", weight: 62.4, note: "Buen descanso" },
+            pumpum.domain.HealthDay { date: "2027-01-02", water: 6, sleep: 7.5, mood: "Con energía", weight: 62.4, note: "Buen descanso" },
         ],
         resets: [
-            ResetEntry {
+            pumpum.domain.ResetEntry {
                 month: "2027-01",
                 worked: "Caminar todos los días",
                 letting_go: "La exigencia",
@@ -56,13 +56,13 @@ fn full_fixture() -> AppData {
             },
         ],
         vision: [
-            VisionItem { id: 401, title: "Viajar a la montaña", tag: "Aventura", theme: 2 },
+            pumpum.domain.VisionItem { id: 401, title: "Viajar a la montaña", tag: "Aventura", theme: 2 },
         ],
         focus: [
-            FocusTask { id: 501, date: "2027-01-02", text: "Terminar la presentación", done: false, priority: true },
+            pumpum.domain.FocusTask { id: 501, date: "2027-01-02", text: "Terminar la presentación", done: false, priority: true },
         ],
-        savings: SavingsGoal { name: "Viaje a la montaña", target: 500000 },
-        notify: NotifySettings {
+        savings: pumpum.domain.SavingsGoal { name: "Viaje a la montaña", target: 500000 },
+        notify: pumpum.domain.NotifySettings {
             daily_enabled: true,
             daily_time: "09:00",
             events_enabled: true,
@@ -72,7 +72,7 @@ fn full_fixture() -> AppData {
             system_toasts: false,
         },
         notifications: [
-            Notification {
+            pumpum.domain.Notification {
                 id: 701,
                 kind: "daily",
                 title: "Buen día",
@@ -90,9 +90,9 @@ fn full_fixture() -> AppData {
 test "el JSON de ida y vuelta conserva todos los campos de AppData" {
     let fixture = full_fixture()
     let enc1 = std.json.encode(fixture)
-    let d1 = std.json.decode<AppData>(enc1) ?? empty_data()
+    let d1 = std.json.decode<pumpum.domain.AppData>(enc1) ?? pumpum.domain.empty_data()
     let enc2 = std.json.encode(d1)
-    let d2 = std.json.decode<AppData>(enc2) ?? empty_data()
+    let d2 = std.json.decode<pumpum.domain.AppData>(enc2) ?? pumpum.domain.empty_data()
 
     // settings
     assert d2.settings.name == "Camila"
@@ -213,12 +213,12 @@ test "el JSON de ida y vuelta conserva todos los campos de AppData" {
 }
 
 test "el toggle de hábito voltea un log existente, crea uno nuevo y sobrevive save/load" {
-    let d = empty_data()
-    d.habits.push(Habit { id: 7, title: "Caminar", category: "Movimiento", color: "emerald" })
-    d.habit_logs.push(HabitLog { habit_id: 7, date: "2027-01-02", done: true })
+    let d = pumpum.domain.empty_data()
+    d.habits.push(pumpum.domain.Habit { id: 7, title: "Caminar", category: "Movimiento", color: "emerald" })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 7, date: "2027-01-02", done: true })
 
     // voltea el log existente: true -> false, sin duplicarlo
-    habit_toggle(mut d, 7, "2027-01-02")
+    provide { std.sys.Clock.Fixed } { pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: 7, date: "2027-01-02" }) }
     assert d.habit_logs.len() == 1u64
     let first_done = true
     for l in d.habit_logs {
@@ -227,7 +227,7 @@ test "el toggle de hábito voltea un log existente, crea uno nuevo y sobrevive s
     assert !first_done
 
     // vuelve a voltearlo: false -> true
-    habit_toggle(mut d, 7, "2027-01-02")
+    provide { std.sys.Clock.Fixed } { pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: 7, date: "2027-01-02" }) }
     assert d.habit_logs.len() == 1u64
     let second_done = false
     for l in d.habit_logs {
@@ -236,7 +236,7 @@ test "el toggle de hábito voltea un log existente, crea uno nuevo y sobrevive s
     assert second_done
 
     // fecha nueva: crea un log nuevo en done=true
-    habit_toggle(mut d, 7, "2027-01-03")
+    provide { std.sys.Clock.Fixed } { pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: 7, date: "2027-01-03" }) }
     assert d.habit_logs.len() == 2u64
     let created = false
     for l in d.habit_logs {
@@ -273,8 +273,8 @@ test "el toggle de hábito voltea un log existente, crea uno nuevo y sobrevive s
 }
 
 test "el toggle de hito voltea solo el hito elegido" {
-    let d = empty_data()
-    d.goals.push(Goal {
+    let d = pumpum.domain.empty_data()
+    d.goals.push(pumpum.domain.Goal {
         id: 101,
         title: "Meta",
         category: "Salud",
@@ -282,11 +282,11 @@ test "el toggle de hito voltea solo el hito elegido" {
         due: "Anual",
         note: "",
         milestones: [
-            Milestone { id: 111, title: "Hito 1", done: false },
-            Milestone { id: 112, title: "Hito 2", done: true },
+            pumpum.domain.Milestone { id: 111, title: "Hito 1", done: false },
+            pumpum.domain.Milestone { id: 112, title: "Hito 2", done: true },
         ],
     })
-    milestone_toggle(mut d, 101, 111)
+    provide { std.sys.Clock.Fixed } { pumpum.domain.milestone_toggle(mut d, pumpum.domain.MilestoneRef { goal_id: 101, milestone_id: 111 }) }
     let m111 = false
     let m112 = false
     for m in d.goals[0].milestones {
@@ -296,7 +296,7 @@ test "el toggle de hito voltea solo el hito elegido" {
     assert m111
     assert m112
 
-    milestone_toggle(mut d, 101, 112)
+    provide { std.sys.Clock.Fixed } { pumpum.domain.milestone_toggle(mut d, pumpum.domain.MilestoneRef { goal_id: 101, milestone_id: 112 }) }
     let m111b = true
     let m112b = true
     for m in d.goals[0].milestones {
