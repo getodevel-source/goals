@@ -58,7 +58,12 @@ Blood **sí** tiene un framework de UI nativo de escritorio, `pkg/ui` (de Anomal
   - **[blood-kit](https://github.com/yukitakasama/blood-kit)**, **BloodUI Components**, **blood-ui-gallery** (galería de `ui.kit`).
 - Guía completa y actualizada: **[awesome-blood](https://github.com/devswha/awesome-blood)**.
 
-En esta máquina (Blood 0.0.28, Windows 11) compilamos y corrimos un prototipo real de Goals con `ui`: ventana nativa, layout, tarjetas, tipografía, campos de texto, navegación y persistencia JSON, en un binario de ~1,7 MB. Ver [`prototype/ui-native/`](prototype/ui-native/README.md) y la release [v0.4.0](https://github.com/getodevel-source/goals/releases/tag/v0.4.0) con `GoalsUI.exe` para probarlo. El soporte Windows de `ui` todavía figura como **experimental**, pero funciona.
+En esta máquina (Blood 0.0.28, Windows 11) compilamos y corrimos dos prototipos reales de Goals con UI nativa:
+
+- [`prototype/ui-native/`](prototype/ui-native/README.md): con `ui` + `ui.kit` base (ventana, layout, campos de texto, persistencia, binario de ~1,7 MB). Release [v0.4.0](https://github.com/getodevel-source/goals/releases/tag/v0.4.0).
+- [`prototype/ui-pora/`](prototype/ui-pora/README.md): con **PoraUI** (ex BloodHeroUI, el sistema de componentes de la comunidad): tema Violet claro/oscuro, cards, chips, avatar, checkbox, input, progress bar/circle, bar chart e íconos Lucide (binario de ~2,2 MB). Release [v0.4.1](https://github.com/getodevel-source/goals/releases/tag/v0.4.1).
+
+El soporte Windows de `ui` todavía figura como **experimental**, pero funciona.
 
 **Por qué la interfaz de Goals hoy es web y no `ui`:** el diseño glass completo se exportó como HTML/CSS y funciona igual en escritorio y en el celular por Tailscale. El backend es 100% Blood y la UI es una capa estática servida por el propio binario Blood. El prototipo nativo demuestra que migrar las pantallas a `ui` es viable; es el paso natural para una versión 100% Blood en escritorio.
 
@@ -112,6 +117,7 @@ data/goals.json   Estado persistido (escritura atómica con write_atomic)
 scripts/          start.ps1, stop.ps1, toast.ps1, build-release.ps1
 docs/screenshots/ Capturas del README
 prototype/ui-native/  Prototipo de UI 100% Blood con pkg/ui (Hoy y Metas, ventana nativa, persistencia JSON)
+prototype/ui-pora/    Pantalla de prueba con PoraUI (ecosistema de componentes: cards, chips, charts, iconos)
 brand/ design/    Identidad y pantallas exportadas de Bleed
 dist/             Salida de build-release.ps1 (ignorada por git)
 ```
