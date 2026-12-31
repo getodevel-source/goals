@@ -361,22 +361,28 @@ const actions = {
     } catch (e) { state.ui.update = { error: e.message || 'No se pudo buscar la actualización' }; render(); toast(state.ui.update.error, 'err'); }
   },
   'update-install': async () => {
-    try {
-      toast('Instalando actualización… la app se va a reiniciar');
-      const info = await api('/api/update/install', {});
-      if (info && info.error) { toast(info.error, 'err'); state.ui.update = info; render(); return; }
-      // el servidor se detiene, se aplica la actualización y se reinicia: esperar y recargar
+    // el servidor se detiene, se aplica la actualización y se reinicia: esperar a que vuelva y recargar
+    const waitAndReload = async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       let down = false;
       for (let i = 0; i < 40; i++) {
         await sleep(1500);
         try {
           const r = await fetch('/api/health', { cache: 'no-store' });
-          if (r.ok) { if (down || i >= 2) { location.reload(); return; } }
+          if (r.ok && (down || i >= 2)) { location.reload(); return; }
         } catch (e) { down = true; }
       }
       location.reload();
-    } catch (e) { toast(e.message || 'No se pudo instalar la actualización', 'err'); }
+    };
+    try {
+      toast('Instalando actualización… la app se va a reiniciar');
+      const info = await api('/api/update/install', {});
+      if (info && info.error) { toast(info.error, 'err'); state.ui.update = info; render(); return; }
+      await waitAndReload();
+    } catch (e) {
+      // si se cortó la conexión es porque el servidor se está reiniciando: esperar y recargar igual
+      await waitAndReload();
+    }
   },
   'priority-edit': () => openPriorityModal(),
   'focus-toggle': (el) => doMutate('/api/focus/toggle', { id: Number(el.dataset.id) }),

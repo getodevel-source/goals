@@ -1,5 +1,5 @@
 // Goals service worker â€” network-first so local updates are always fresh; cache is only an offline fallback.
-const CACHE = 'goals-v4';
+const CACHE = 'goals-v5';
 const CORE = ['/', '/index.html', '/assets/css/tokens.css', '/assets/css/app.css', '/assets/js/app.js', '/assets/js/views.js', '/assets/js/store.js', '/assets/js/util.js', '/assets/js/icons.js', '/assets/icons/logo.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
