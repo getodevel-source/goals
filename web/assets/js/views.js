@@ -668,7 +668,7 @@ export function configView(s) {
 }
 
 function updateCard(s) {
-  const sys = s.system || { version: '0.3.0' };
+  const sys = s.system || { version: '0.3.2' };
   const u = s.ui.update;
   let state = '';
   if (u) {

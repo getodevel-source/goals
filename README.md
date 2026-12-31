@@ -77,11 +77,11 @@ Actualización desde la app (Configuración → **Actualizaciones** → “Busca
 ## Arquitectura
 
 ```
-main.blood        Servidor Blood 0.3.0: http.App con 35 rutas JSON + estáticos + autostart + PIN + notificaciones + actualizaciones (check/install) + servicio Ticker (recordatorios)
+main.blood        Servidor Blood 0.3.2: http.App con 35 rutas JSON + estáticos + autostart + PIN + notificaciones + actualizaciones (check/install) + servicio Ticker (recordatorios)
 main_tests.blood  8 tests de Blood (mutaciones, logros, recordatorios, round-trip JSON)
 desktop/
   goals_launcher.blood   Lanzador de escritorio (GoalsDesktop.exe): arranca goals.exe y abre Edge/Chrome en modo app
-package.blood     Paquete pumpum (dep: http, versión 0.3.0, ícono y metadatos de Windows)
+package.blood     Paquete pumpum (dep: http, versión 0.3.2, ícono y metadatos de Windows)
 web/
   index.html      Shell de la SPA
   manifest.webmanifest, sw.js   PWA instalable (service worker network-first)
@@ -123,5 +123,5 @@ blood test           # 8/8 tests
 ```
 
 - Suite E2E (Playwright + Chrome headless, fuera del repo): 40/40 flujos de funcionalidad (alta/baja/edición de tareas, prioridad, hábitos, eventos, metas e hitos, reset, vision board, movimientos, ahorro, salud, perfil/acento, export, autostart, PIN) + 18/18 de notificaciones (bandeja, marcar leídas, vaciar, logro al completar hábito, ajustes, tick del servidor que dispara el recordatorio diario, entrega vía Notification API mockeada en el navegador y layout escritorio/móvil forzado) + layout en 6 anchos (390→1440) + tarjeta de actualizaciones en Configuración — sin errores de consola.
-- `GET /api/update/check` verificado contra GitHub (respuesta `latest`/`available`) y el flujo de instalación probado con una release de prueba.
+- `GET /api/update/check` verificado contra GitHub (respuesta `latest`/`available`) y el flujo de instalación probado de punta a punta: una instalación aislada 0.3.2 detectó una release temporal 0.3.3, respondió 200 al instante, aplicó el zip verificado, reinició el servidor y quedó en 0.3.3 conservando `data/goals.json`.
 - Capturas reales de la app en `design/app/desktop-*.png` y `mobile-*.png`.
