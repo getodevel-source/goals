@@ -44,16 +44,23 @@ Goals nació como una excusa para usarlo en algo real y estas son las ventajas q
 
 ### UI nativa: lo que hay y lo que probamos
 
-Blood **sí** tiene un framework de UI nativo de escritorio, `pkg/ui` (de Anomaly):
+Blood **sí** tiene un framework de UI nativo de escritorio, `pkg/ui` (de Anomaly), y el ecosistema ya es grande:
 
-- Ventanas nativas dibujadas en la GPU (wgpu en Linux, Win32 + Direct3D 12 + DirectWrite en Windows, soporte nativo en macOS), con layout (`col`, `row`, `stack`, `scroll`, `grid`, `list`), texto, imágenes, canvas, teclado, lector de pantalla y animaciones.
-- `ui.kit` trae controles listos: botones, switches, campos, diálogos, drawers, menús, tabs, toasts, tooltips, sliders, skeletons, etc.
-- `ui.app` maneja una o varias ventanas; `ui.web` permite el mismo código como app de navegador; también hay `tui` para terminal.
-- De terceros existe **[plasma-ui](https://github.com/joenilan/plasma-ui)**, un framework estilo GPUI construido sobre `ui` y `ui.kit` (su auditoría reporta 153 capacidades medidas en Linux; Windows/macOS sin verificar en esa release).
+- **Oficial (`pkg/ui`)**: ventanas nativas dibujadas en la GPU (wgpu en Linux, Win32 + Direct3D 12 + DirectWrite en Windows, macOS nativo), con layout (`col`, `row`, `stack`, `scroll`, `grid`, `list`), texto, imágenes, canvas, teclado, lector de pantalla y animaciones. `ui.kit` trae controles listos (botones, switches, campos, diálogos, drawers, menús, tabs, toasts, tooltips, sliders, skeletons…). `ui.app` maneja una o varias ventanas; `ui.web` compila la misma UI a WebAssembly para el navegador; `tui` es para terminal.
+- **Terceros** (todos sobre `pkg/ui` + `ui.kit`, copy-paste o paquete):
+  - **[BloodUI](https://github.com/Mail-0/BloodUI)** (★~210): paridad con GPUI, runtime nativo + headless para tests.
+  - **BloodHeroUI**: sistema de diseño HeroUI v3 sobre `ui` (Blood 0.0.28).
+  - **FerroUI**: framework GPU declarativo con signals y data binding.
+  - **[SerumUI](https://github.com/rishabhx29/serumui)**: 77 componentes + 6 paletas, registro copy-paste.
+  - **[bloodcn](https://github.com/dazacode/bloodcn)**: 61 componentes estilo shadcn/ui, 8 temas.
+  - **[blood-plasma](https://github.com/TechDev009/blood-plasma)**: 122 componentes, 23 gráficos y 203 íconos (nativo + WASM).
+  - **[plasma-ui](https://github.com/zomlit/plasma-ui)**: framework estilo GPUI con 153 capacidades auditadas en Linux.
+  - **[blood-kit](https://github.com/yukitakasama/blood-kit)**, **BloodUI Components**, **blood-ui-gallery** (galería de `ui.kit`).
+- Guía completa y actualizada: **[awesome-blood](https://github.com/devswha/awesome-blood)**.
 
-En esta máquina (Blood 0.0.28, Windows 11) compilamos un hello-world con `ui`: `blood check` ok, binario nativo de 1,36 MB y ventana "Blood UI test" abierta y respondiendo. El soporte Windows de `ui` todavía figura como **experimental**.
+En esta máquina (Blood 0.0.28, Windows 11) compilamos y corrimos un prototipo real de Goals con `ui`: ventana nativa, layout, tarjetas, tipografía, campos de texto, navegación y persistencia JSON, en un binario de ~1,7 MB. Ver [`prototype/ui-native/`](prototype/ui-native/README.md) y la release [v0.4.0](https://github.com/getodevel-source/goals/releases/tag/v0.4.0) con `GoalsUI.exe` para probarlo. El soporte Windows de `ui` todavía figura como **experimental**, pero funciona.
 
-**Por qué la interfaz de Goals hoy es web y no `ui`:** el diseño visual completo (glassmorphism, tokens de Bleed, tipografías Poppins/Fraunces) se exportó como HTML/CSS y funciona igual en escritorio y en el celular por Tailscale. El backend es 100% Blood y la UI es una capa estática que el propio binario Blood sirve; migrar las pantallas a `ui` nativo es posible (el hello-world ya corre) y es el paso natural cuando el soporte Windows de `ui` madure.
+**Por qué la interfaz de Goals hoy es web y no `ui`:** el diseño glass completo se exportó como HTML/CSS y funciona igual en escritorio y en el celular por Tailscale. El backend es 100% Blood y la UI es una capa estática servida por el propio binario Blood. El prototipo nativo demuestra que migrar las pantallas a `ui` es viable; es el paso natural para una versión 100% Blood en escritorio.
 
 ## Descargar e instalar
 
@@ -104,6 +111,7 @@ web/              Frontend estático: index.html, manifest, sw.js, assets/{css,j
 data/goals.json   Estado persistido (escritura atómica con write_atomic)
 scripts/          start.ps1, stop.ps1, toast.ps1, build-release.ps1
 docs/screenshots/ Capturas del README
+prototype/ui-native/  Prototipo de UI 100% Blood con pkg/ui (Hoy y Metas, ventana nativa, persistencia JSON)
 brand/ design/    Identidad y pantallas exportadas de Bleed
 dist/             Salida de build-release.ps1 (ignorada por git)
 ```
