@@ -1,0 +1,308 @@
+namespace goals_app
+
+// Tests de la app nativa: round-trip JSON completo (S7), toggles de hábitos e hitos,
+// y persistencia real sobre un directorio temporal vía GOALS_HOME (nunca toca data/ del repo).
+
+fn full_fixture() -> AppData {
+    AppData {
+        settings: Settings {
+            name: "Camila",
+            word: "Optimista",
+            year: 2027,
+            accent: "summit",
+            autostart: true,
+            pin_enabled: true,
+            pin: "4821",
+            language: "es-LA",
+        },
+        goals: [
+            Goal {
+                id: 101,
+                title: "Correr una media maratón",
+                category: "Salud",
+                progress: 3,
+                due: "Anual",
+                note: "Entrenar 4 veces por semana",
+                milestones: [
+                    Milestone { id: 111, title: "Correr 5 km sin parar", done: true },
+                    Milestone { id: 112, title: "Completar 10 km", done: false },
+                ],
+            },
+        ],
+        habits: [
+            Habit { id: 1, title: "Beber 2L de agua", category: "Salud", color: "info" },
+        ],
+        habit_logs: [
+            HabitLog { habit_id: 1, date: "2027-01-02", done: true },
+        ],
+        events: [
+            Event { id: 201, date: "2027-01-05", time: "09:00", title: "Cierre de trimestre", color: "emerald" },
+        ],
+        transactions: [
+            Transaction { id: 301, date: "2027-01-01", title: "Sueldo enero", category: "Ingreso", flow: "income", amount: 820000 },
+            Transaction { id: 302, date: "2027-01-03", title: "Alquiler", category: "Hogar", flow: "expense", amount: -310000 },
+        ],
+        health: [
+            HealthDay { date: "2027-01-02", water: 6, sleep: 7.5, mood: "Con energía", weight: 62.4, note: "Buen descanso" },
+        ],
+        resets: [
+            ResetEntry {
+                month: "2027-01",
+                worked: "Caminar todos los días",
+                letting_go: "La exigencia",
+                intention: "Empezar por mí",
+                mood: "Expectante",
+                diary: "Enero arrancó tranquilo.",
+            },
+        ],
+        vision: [
+            VisionItem { id: 401, title: "Viajar a la montaña", tag: "Aventura", theme: 2 },
+        ],
+        focus: [
+            FocusTask { id: 501, date: "2027-01-02", text: "Terminar la presentación", done: false, priority: true },
+        ],
+        savings: SavingsGoal { name: "Viaje a la montaña", target: 500000 },
+        notify: NotifySettings {
+            daily_enabled: true,
+            daily_time: "09:00",
+            events_enabled: true,
+            events_lead: 30,
+            reset_enabled: true,
+            achievements_enabled: true,
+            system_toasts: false,
+        },
+        notifications: [
+            Notification {
+                id: 701,
+                kind: "daily",
+                title: "Buen día",
+                body: "Revisá tu prioridad y marcá tus hábitos de hoy.",
+                at: "2027-01-02 09:00",
+                route: "hoy",
+                read: false,
+            },
+        ],
+        sent: ["daily:2027-01-02", "reset:2026-12"],
+        next_id: 900,
+    }
+}
+
+test "el JSON de ida y vuelta conserva todos los campos de AppData" {
+    let fixture = full_fixture()
+    let enc1 = std.json.encode(fixture)
+    let d1 = std.json.decode<AppData>(enc1) ?? empty_data()
+    let enc2 = std.json.encode(d1)
+    let d2 = std.json.decode<AppData>(enc2) ?? empty_data()
+
+    // settings
+    assert d2.settings.name == "Camila"
+    assert d2.settings.word == "Optimista"
+    assert d2.settings.year == 2027
+    assert d2.settings.accent == "summit"
+    assert d2.settings.autostart
+    assert d2.settings.pin_enabled
+    assert d2.settings.pin == "4821"
+    assert d2.settings.language == "es-LA"
+
+    // metas e hitos
+    assert d2.goals.len() == 1u64
+    assert d2.goals[0].id == 101
+    assert d2.goals[0].title == "Correr una media maratón"
+    assert d2.goals[0].category == "Salud"
+    assert d2.goals[0].progress == 3
+    assert d2.goals[0].due == "Anual"
+    assert d2.goals[0].note == "Entrenar 4 veces por semana"
+    assert d2.goals[0].milestones.len() == 2u64
+    assert d2.goals[0].milestones[0].id == 111
+    assert d2.goals[0].milestones[0].title == "Correr 5 km sin parar"
+    assert d2.goals[0].milestones[0].done
+    assert d2.goals[0].milestones[1].id == 112
+    assert !d2.goals[0].milestones[1].done
+
+    // hábitos y logs
+    assert d2.habits.len() == 1u64
+    assert d2.habits[0].id == 1
+    assert d2.habits[0].title == "Beber 2L de agua"
+    assert d2.habits[0].category == "Salud"
+    assert d2.habits[0].color == "info"
+    assert d2.habit_logs.len() == 1u64
+    assert d2.habit_logs[0].habit_id == 1
+    assert d2.habit_logs[0].date == "2027-01-02"
+    assert d2.habit_logs[0].done
+
+    // eventos
+    assert d2.events.len() == 1u64
+    assert d2.events[0].id == 201
+    assert d2.events[0].date == "2027-01-05"
+    assert d2.events[0].time == "09:00"
+    assert d2.events[0].title == "Cierre de trimestre"
+    assert d2.events[0].color == "emerald"
+
+    // transacciones
+    assert d2.transactions.len() == 2u64
+    assert d2.transactions[0].id == 301
+    assert d2.transactions[0].date == "2027-01-01"
+    assert d2.transactions[0].title == "Sueldo enero"
+    assert d2.transactions[0].category == "Ingreso"
+    assert d2.transactions[0].flow == "income"
+    assert d2.transactions[0].amount == 820000
+    assert d2.transactions[1].amount == -310000
+
+    // salud
+    assert d2.health.len() == 1u64
+    assert d2.health[0].date == "2027-01-02"
+    assert d2.health[0].water == 6
+    assert d2.health[0].sleep == 7.5
+    assert d2.health[0].mood == "Con energía"
+    assert d2.health[0].weight == 62.4
+    assert d2.health[0].note == "Buen descanso"
+
+    // reset
+    assert d2.resets.len() == 1u64
+    assert d2.resets[0].month == "2027-01"
+    assert d2.resets[0].worked == "Caminar todos los días"
+    assert d2.resets[0].letting_go == "La exigencia"
+    assert d2.resets[0].intention == "Empezar por mí"
+    assert d2.resets[0].mood == "Expectante"
+    assert d2.resets[0].diary == "Enero arrancó tranquilo."
+
+    // visión
+    assert d2.vision.len() == 1u64
+    assert d2.vision[0].id == 401
+    assert d2.vision[0].title == "Viajar a la montaña"
+    assert d2.vision[0].tag == "Aventura"
+    assert d2.vision[0].theme == 2
+
+    // foco / prioridad
+    assert d2.focus.len() == 1u64
+    assert d2.focus[0].id == 501
+    assert d2.focus[0].date == "2027-01-02"
+    assert d2.focus[0].text == "Terminar la presentación"
+    assert !d2.focus[0].done
+    assert d2.focus[0].priority
+
+    // ahorros
+    assert d2.savings.name == "Viaje a la montaña"
+    assert d2.savings.target == 500000
+
+    // recordatorios
+    assert d2.notify.daily_enabled
+    assert d2.notify.daily_time == "09:00"
+    assert d2.notify.events_enabled
+    assert d2.notify.events_lead == 30
+    assert d2.notify.reset_enabled
+    assert d2.notify.achievements_enabled
+    assert !d2.notify.system_toasts
+
+    // notificaciones y enviados
+    assert d2.notifications.len() == 1u64
+    assert d2.notifications[0].id == 701
+    assert d2.notifications[0].kind == "daily"
+    assert d2.notifications[0].title == "Buen día"
+    assert d2.notifications[0].body == "Revisá tu prioridad y marcá tus hábitos de hoy."
+    assert d2.notifications[0].at == "2027-01-02 09:00"
+    assert d2.notifications[0].route == "hoy"
+    assert !d2.notifications[0].read
+    assert d2.sent.len() == 2u64
+    assert d2.sent[0] == "daily:2027-01-02"
+    assert d2.sent[1] == "reset:2026-12"
+
+    // contador de IDs y estabilidad del encoding (no se pierde ni reordena nada)
+    assert d2.next_id == 900
+    assert enc1 == enc2
+}
+
+test "el toggle de hábito voltea un log existente, crea uno nuevo y sobrevive save/load" {
+    let d = empty_data()
+    d.habits.push(Habit { id: 7, title: "Caminar", category: "Movimiento", color: "emerald" })
+    d.habit_logs.push(HabitLog { habit_id: 7, date: "2027-01-02", done: true })
+
+    // voltea el log existente: true -> false, sin duplicarlo
+    habit_toggle(mut d, 7, "2027-01-02")
+    assert d.habit_logs.len() == 1u64
+    let first_done = true
+    for l in d.habit_logs {
+        if l.habit_id == 7 && l.date == "2027-01-02" { first_done = l.done }
+    }
+    assert !first_done
+
+    // vuelve a voltearlo: false -> true
+    habit_toggle(mut d, 7, "2027-01-02")
+    assert d.habit_logs.len() == 1u64
+    let second_done = false
+    for l in d.habit_logs {
+        if l.habit_id == 7 && l.date == "2027-01-02" { second_done = l.done }
+    }
+    assert second_done
+
+    // fecha nueva: crea un log nuevo en done=true
+    habit_toggle(mut d, 7, "2027-01-03")
+    assert d.habit_logs.len() == 2u64
+    let created = false
+    for l in d.habit_logs {
+        if l.habit_id == 7 && l.date == "2027-01-03" { created = l.done }
+    }
+    assert created
+
+    // guardar y leer de nuevo en un home temporal (GOALS_HOME), nunca en data/ del repo
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let td = std.r#test.TempDir.with_prefix("goals_app_habits")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("GOALS_HOME", home)
+            assert save_data(d)
+            let loaded = load_data()
+            assert loaded.habits.len() == 1u64
+            assert loaded.habit_logs.len() == 2u64
+            let day2 = false
+            let day3 = false
+            for l in loaded.habit_logs {
+                if l.habit_id == 7 && l.date == "2027-01-02" { day2 = l.done }
+                if l.habit_id == 7 && l.date == "2027-01-03" { day3 = l.done }
+            }
+            assert day2
+            assert day3
+            // el resto del AppData también sobrevive el guardado completo
+            assert loaded.settings.language == "es-LA"
+            assert loaded.notify.daily_time == "09:00"
+            assert loaded.savings.target == 0
+            assert loaded.next_id == 1
+        }
+    }
+}
+
+test "el toggle de hito voltea solo el hito elegido" {
+    let d = empty_data()
+    d.goals.push(Goal {
+        id: 101,
+        title: "Meta",
+        category: "Salud",
+        progress: 0,
+        due: "Anual",
+        note: "",
+        milestones: [
+            Milestone { id: 111, title: "Hito 1", done: false },
+            Milestone { id: 112, title: "Hito 2", done: true },
+        ],
+    })
+    milestone_toggle(mut d, 101, 111)
+    let m111 = false
+    let m112 = false
+    for m in d.goals[0].milestones {
+        if m.id == 111 { m111 = m.done }
+        if m.id == 112 { m112 = m.done }
+    }
+    assert m111
+    assert m112
+
+    milestone_toggle(mut d, 101, 112)
+    let m111b = true
+    let m112b = true
+    for m in d.goals[0].milestones {
+        if m.id == 111 { m111b = m.done }
+        if m.id == 112 { m112b = m.done }
+    }
+    assert m111b
+    assert !m112b
+}
