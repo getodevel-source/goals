@@ -306,3 +306,584 @@ test "el toggle de hito voltea solo el hito elegido" {
     assert m111b
     assert !m112b
 }
+
+// ---------------- T3: Calendario y Hábitos (matemática de fechas + mutaciones) ----------------
+
+test "la semana L–D, la grilla del mes y las etiquetas salen de today" {
+    // 31 dic 2026 es jueves: la semana corre del lunes 28 dic al domingo 3 ene
+    let w = pumpum.domain.week_dates("2026-12-31")
+    assert w.len() == 7u64
+    assert w[0] == "2026-12-28"
+    assert w[1] == "2026-12-29"
+    assert w[2] == "2026-12-30"
+    assert w[3] == "2026-12-31"
+    assert w[4] == "2027-01-01"
+    assert w[5] == "2027-01-02"
+    assert w[6] == "2027-01-03"
+    assert pumpum.domain.week_start_date("2026-12-31") == "2026-12-28"
+    assert pumpum.domain.week_start_date("2026-12-28") == "2026-12-28"
+    assert pumpum.domain.week_start_date("2027-01-03") == "2026-12-28"
+    assert pumpum.domain.week_label("2026-12-31") == "Semana del 28 dic al 3 ene"
+    // domingo: la semana arranca el lunes anterior
+    assert pumpum.domain.week_start_date("2026-12-27") == "2026-12-21"
+
+    // grilla de diciembre 2026: el 1 cae martes → 1 celda vacía (lunes), 31 días
+    assert pumpum.domain.month_lead("2026-12") == 1u64
+    assert pumpum.domain.month_days("2026-12") == 31u64
+    // febrero 2026 empieza domingo → 6 celdas vacías; 2028 es bisiesto
+    assert pumpum.domain.month_lead("2026-02") == 6u64
+    assert pumpum.domain.month_days("2028-02") == 29u64
+    assert pumpum.domain.month_days("2026-02") == 28u64
+    // navegación de meses cruza el año en ambos sentidos
+    assert pumpum.domain.month_add("2026-12", 1i64) == "2027-01"
+    assert pumpum.domain.month_add("2026-01", -1i64) == "2025-12"
+    assert pumpum.domain.month_of("2026-12-31") == "2026-12"
+
+    // etiquetas del frame
+    assert pumpum.domain.month_label("2026-12") == "Diciembre 2026"
+    assert pumpum.domain.month_label_upper("2026-12") == "DICIEMBRE 2026"
+    assert pumpum.domain.day_name_upper("2026-12-31") == "JUEVES"
+    assert pumpum.domain.long_date("2026-12-31") == "31 de diciembre"
+    assert pumpum.domain.short_date("2026-12-28") == "28 dic"
+    assert pumpum.domain.short_date("2027-01-03") == "3 ene"
+}
+
+test "la racha por hábito y los eventos del día salen de logs y eventos reales" {
+    let d = pumpum.domain.empty_data()
+    d.habits.push(pumpum.domain.Habit { id: 1, title: "Beber 2L de agua", category: "Salud", color: "info" })
+    d.habits.push(pumpum.domain.Habit { id: 2, title: "Meditar 10 minutos", category: "Mente", color: "lilac" })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-26", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-27", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-28", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-29", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-30", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2026-12-28", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2026-12-30", done: true })
+
+    // hábito 1: cinco días seguidos hasta ayer (hoy todavía sin marcar)
+    assert pumpum.domain.habit_streak_for(d, 1, "2026-12-31") == 5u64
+    // hábito 2: ayer sí, anteayer no → corta en 1
+    assert pumpum.domain.habit_streak_for(d, 2, "2026-12-31") == 1u64
+    // hábito sin logs: racha 0
+    assert pumpum.domain.habit_streak_for(d, 3, "2026-12-31") == 0u64
+    // marcado hoy: la racha se cuenta desde hoy
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2026-12-31", done: true })
+    assert pumpum.domain.habit_streak_for(d, 2, "2026-12-31") == 2u64
+
+    // la celda de otro día voltea solo ese hábito+fecha
+    provide { std.sys.Clock.Fixed } { pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: 2, date: "2026-12-29" }) }
+    assert pumpum.domain.habit_done(d, 2, "2026-12-29")
+    assert pumpum.domain.habit_done(d, 2, "2026-12-31")
+    assert pumpum.domain.habit_streak_for(d, 2, "2026-12-31") == 4u64
+    assert pumpum.domain.habit_streak_for(d, 1, "2026-12-31") == 5u64
+
+    // eventos del día ordenados por hora, sin mezclar otros días
+    d.events.push(pumpum.domain.Event { id: 205, date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" })
+    d.events.push(pumpum.domain.Event { id: 204, date: "2026-12-31", time: "09:00", title: "Desayuno largo", color: "gold" })
+    d.events.push(pumpum.domain.Event { id: 206, date: "2027-01-05", time: "10:00", title: "Cierre de trimestre", color: "emerald" })
+    let evs = pumpum.domain.events_on_day(d, "2026-12-31")
+    assert evs.len() == 2u64
+    assert evs[0].time == "09:00"
+    assert evs[0].title == "Desayuno largo"
+    assert evs[1].time == "22:00"
+    assert pumpum.domain.events_on_day(d, "2026-12-30").len() == 0u64
+    assert pumpum.domain.events_on_day(d, "2027-01-05").len() == 1u64
+
+    // próximos: solo los posteriores a la fecha elegida, por fecha y hora y con tope
+    let up = pumpum.domain.upcoming_events(d, "2026-12-31", 3u64)
+    assert up.len() == 1u64
+    assert up[0].date == "2027-01-05"
+    let up2 = pumpum.domain.upcoming_events(d, "2026-12-30", 3u64)
+    assert up2.len() == 3u64
+    assert up2[0].time == "09:00"
+    assert up2[1].time == "22:00"
+    assert up2[2].date == "2027-01-05"
+    assert pumpum.domain.upcoming_events(d, "2026-12-30", 1u64).len() == 1u64
+}
+
+test "agregar y borrar eventos conserva next_id y el resto del AppData" {
+    let d = pumpum.domain.empty_data()
+    d.next_id = 600
+    d.events.push(pumpum.domain.Event { id: 201, date: "2026-12-29", time: "09:00", title: "Revisión de metas", color: "summit" })
+
+    pumpum.domain.event_add(mut d, pumpum.domain.EventAdd { date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" })
+    assert d.events.len() == 2u64
+    assert d.events[1].id == 600
+    assert d.events[1].date == "2026-12-31"
+    assert d.events[1].time == "22:00"
+    assert d.events[1].title == "Ritual de Reset"
+    assert d.events[1].color == "rose"
+    assert d.next_id == 601
+
+    pumpum.domain.event_delete(mut d, pumpum.domain.IdPayload { id: 600 })
+    assert d.events.len() == 1u64
+    assert d.events[0].id == 201
+    // borrar no reutiliza ni retrocede el contador de IDs
+    assert d.next_id == 601
+    assert d.settings.name == "Kanna"
+    assert d.notify.daily_time == "09:00"
+}
+
+// ---------------- T4: Reset y Visión (derivados del mes + mutaciones) ----------------
+
+test "el reset del mes se precarga desde resets y los mini stats cuentan solo ese mes" {
+    let d = pumpum.domain.empty_data()
+    // sin entrada guardada: reset vacío listo para editar, con el mes pedido
+    let vacio = pumpum.domain.reset_for(d, "2027-01")
+    assert vacio.month == "2027-01"
+    assert vacio.worked.is_empty()
+    assert vacio.letting_go.is_empty()
+    assert vacio.intention.is_empty()
+    assert vacio.mood.is_empty()
+    assert vacio.diary.is_empty()
+
+    // con entrada guardada: se precarga completa y no se mezcla con otro mes
+    d.resets.push(pumpum.domain.ResetEntry {
+        month: "2026-12",
+        worked: "1. Las caminatas del domingo",
+        letting_go: "La exigencia",
+        intention: "Empezar por mí",
+        mood: "Expectante",
+        diary: "El 12 de diciembre fui a la playa",
+    })
+    let dic = pumpum.domain.reset_for(d, "2026-12")
+    assert dic.worked == "1. Las caminatas del domingo"
+    assert dic.letting_go == "La exigencia"
+    assert dic.intention == "Empezar por mí"
+    assert dic.mood == "Expectante"
+    assert dic.diary == "El 12 de diciembre fui a la playa"
+    assert pumpum.domain.reset_for(d, "2027-01").mood.is_empty()
+
+    // guardar el mes nuevo agrega una entrada y actualizar el existente no duplica
+    pumpum.domain.reset_save(mut d, pumpum.domain.ResetSave {
+        month: "2027-01",
+        worked: "Enero tranquilo",
+        letting_go: "",
+        intention: "Sostener la rutina",
+        mood: "En paz",
+        diary: "",
+    })
+    assert d.resets.len() == 2u64
+    pumpum.domain.reset_save(mut d, pumpum.domain.ResetSave {
+        month: "2027-01",
+        worked: "Enero tranquilo",
+        letting_go: "Correr de más",
+        intention: "Sostener la rutina",
+        mood: "Con ganas",
+        diary: "Primer día",
+    })
+    assert d.resets.len() == 2u64
+    let ene = pumpum.domain.reset_for(d, "2027-01")
+    assert ene.letting_go == "Correr de más"
+    assert ene.mood == "Con ganas"
+    assert ene.diary == "Primer día"
+    // el otro mes queda intacto
+    assert pumpum.domain.reset_for(d, "2026-12").mood == "Expectante"
+
+    // mini stats: eventos y marcas de hábitos del mes consultado, ignorando otros meses
+    d.events.push(pumpum.domain.Event { id: 201, date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" })
+    d.events.push(pumpum.domain.Event { id: 202, date: "2027-01-05", time: "10:00", title: "Cierre de trimestre", color: "emerald" })
+    d.events.push(pumpum.domain.Event { id: 203, date: "2027-01-12", time: "09:00", title: "Viaje a la costa", color: "gold" })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-30", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2027-01-01", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2027-01-01", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2027-01-02", done: false })
+    assert pumpum.domain.month_event_count(d, "2026-12") == 1u64
+    assert pumpum.domain.month_event_count(d, "2027-01") == 2u64
+    assert pumpum.domain.month_event_count(d, "2027-02") == 0u64
+    assert pumpum.domain.month_habit_marks(d, "2026-12") == 1u64
+    // las marcas en false no cuentan
+    assert pumpum.domain.month_habit_marks(d, "2027-01") == 2u64
+}
+
+test "las piezas de visión se agregan con next_id y se borran por id" {
+    let d = pumpum.domain.empty_data()
+    d.next_id = 900
+    pumpum.domain.vision_add(mut d, pumpum.domain.VisionAdd { title: "Viajar a la montaña", tag: "Aventura", theme: 0 })
+    pumpum.domain.vision_add(mut d, pumpum.domain.VisionAdd { title: "Paz mental", tag: "", theme: 5 })
+    assert d.vision.len() == 2u64
+    assert d.vision[0].id == 900
+    assert d.vision[0].theme == 0
+    assert d.vision[1].id == 901
+    assert d.vision[1].tag.is_empty()
+    assert d.next_id == 902
+
+    pumpum.domain.vision_delete(mut d, pumpum.domain.IdPayload { id: 900 })
+    assert d.vision.len() == 1u64
+    assert d.vision[0].id == 901
+    // borrar no retrocede el contador de IDs
+    assert d.next_id == 902
+}
+
+// ---------------- T5: Money y Health (agregados del mes, derivados de salud y mutaciones) ----------------
+
+test "los agregados de Money salen de las transacciones reales del mes" {
+    let d = pumpum.domain.empty_data()
+    d.next_id = 900
+    d.transactions.push(pumpum.domain.Transaction { id: 1, date: "2026-12-01", title: "Sueldo", category: "Ingreso", flow: "income", amount: 820000 })
+    d.transactions.push(pumpum.domain.Transaction { id: 2, date: "2026-12-03", title: "Alquiler", category: "Hogar", flow: "expense", amount: 310000 })
+    d.transactions.push(pumpum.domain.Transaction { id: 3, date: "2026-12-06", title: "Súper", category: "Comida", flow: "expense", amount: -64300 })
+    d.transactions.push(pumpum.domain.Transaction { id: 4, date: "2026-12-11", title: "Café", category: "Salidas", flow: "expense", amount: 6500 })
+    // cargado fuera de orden a propósito para probar el orden cronológico
+    d.transactions.push(pumpum.domain.Transaction { id: 6, date: "2026-12-05", title: "Farmacia", category: "Salud", flow: "expense", amount: 5000 })
+    d.transactions.push(pumpum.domain.Transaction { id: 5, date: "2027-01-04", title: "Sueldo enero", category: "Ingreso", flow: "income", amount: 800000 })
+
+    // Money muestra el mes de today si tiene movimientos; si no, el último mes con datos
+    assert pumpum.domain.money_month(d, "2026-12-15") == "2026-12"
+    assert pumpum.domain.money_month(d, "2027-01-10") == "2027-01"
+    assert pumpum.domain.money_month(d, "2027-03-02") == "2027-01"
+    assert pumpum.domain.money_month(pumpum.domain.empty_data(), "2027-03-02") == "2027-03"
+    assert pumpum.domain.month_name_upper("2026-12") == "DICIEMBRE"
+    assert pumpum.domain.month_name_upper("2027-01") == "ENERO"
+
+    // ingresos, gastos y ahorro del mes (el monto en negativo se toma en valor absoluto)
+    assert pumpum.domain.month_income(d, "2026-12") == 820000
+    assert pumpum.domain.month_expense(d, "2026-12") == 310000 + 64300 + 6500 + 5000
+    assert pumpum.domain.month_savings(d, "2026-12") == 820000 - (310000 + 64300 + 6500 + 5000)
+    assert pumpum.domain.month_expense(d, "2027-01") == 0
+    assert pumpum.domain.month_savings(d, "2027-02") == 0
+
+    // movimientos del mes en orden cronológico y sin mezclar otros meses
+    let tx = pumpum.domain.transactions_in_month(d, "2026-12")
+    assert tx.len() == 5u64
+    assert tx[0].id == 1
+    assert tx[1].id == 2
+    assert tx[2].id == 6
+    assert tx[3].id == 3
+    assert tx[4].id == 4
+    assert pumpum.domain.transactions_in_month(d, "2027-02").len() == 0u64
+
+    // categorías de gasto de mayor a menor con su parte del total de gastos
+    let cats = pumpum.domain.month_expense_categories(d, "2026-12")
+    assert cats.len() == 4u64
+    assert cats[0].name == "Hogar"
+    assert cats[0].total == 310000
+    assert cats[1].name == "Comida"
+    assert cats[1].total == 64300
+    assert cats[2].name == "Salidas"
+    assert cats[2].total == 6500
+    assert cats[3].name == "Salud"
+    assert cats[3].total == 5000
+    assert cats[0].share > 0.80 && cats[0].share < 0.81
+    assert pumpum.domain.month_expense_categories(d, "2027-02").len() == 0u64
+
+    // montos con formato es-AR ($ 820.000)
+    assert pumpum.domain.money_ar(820000) == "$ 820.000"
+    assert pumpum.domain.money_ar(6500) == "$ 6.500"
+    assert pumpum.domain.money_ar(0) == "$ 0"
+    assert pumpum.domain.money_ar(1234567) == "$ 1.234.567"
+
+    // alta y baja de movimientos con next_id
+    pumpum.domain.transaction_add(mut d, pumpum.domain.TransactionAdd { date: "2026-12-27", title: "Cine", category: "Salidas", flow: "expense", amount: 18500 })
+    assert d.transactions.len() == 7u64
+    assert d.transactions[6].id == 900
+    assert d.transactions[6].date == "2026-12-27"
+    assert d.next_id == 901
+    assert pumpum.domain.month_expense(d, "2026-12") == 310000 + 64300 + 6500 + 5000 + 18500
+    pumpum.domain.transaction_delete(mut d, pumpum.domain.IdPayload { id: 900 })
+    assert d.transactions.len() == 6u64
+    assert d.next_id == 901
+    assert pumpum.domain.month_expense(d, "2026-12") == 310000 + 64300 + 6500 + 5000
+
+    // meta de ahorro
+    pumpum.domain.savings_set(mut d, pumpum.domain.SavingsPayload { name: "Viaje", target: 500000 })
+    assert d.savings.name == "Viaje"
+    assert d.savings.target == 500000
+    assert d.transactions.len() == 6u64
+}
+
+test "los derivados de Health salen de los registros reales" {
+    let d = pumpum.domain.empty_data()
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-28", water: 6, sleep: 6.9, mood: "Un poco cansada", weight: 62.5, note: "" })
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-29", water: 7, sleep: 8.4, mood: "Tranquila", weight: 62.4, note: "Bien" })
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-30", water: 6, sleep: 7.8, mood: "Tranquila", weight: 62.4, note: "Dormí mejor" })
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-20", water: 6, sleep: 7.0, mood: "Con energía", weight: 62.8, note: "" })
+
+    // entrada de un día puntual; sin registro devuelve una vacía con la fecha pedida
+    let hoy = pumpum.domain.health_for(d, "2026-12-30")
+    assert hoy.water == 6
+    assert hoy.sleep == 7.8
+    assert hoy.mood == "Tranquila"
+    assert hoy.weight == 62.4
+    assert hoy.note == "Dormí mejor"
+    let vacio = pumpum.domain.health_for(d, "2026-12-31")
+    assert vacio.date == "2026-12-31"
+    assert vacio.water == 0
+    assert vacio.mood.is_empty()
+    assert vacio.note.is_empty()
+
+    // semana L–D del 31 dic 2026 = 28 dic … 3 ene: 3 registros y 4 días sin datos
+    let sleeps = pumpum.domain.week_sleeps(d, "2026-12-31")
+    assert sleeps.len() == 7u64
+    assert sleeps[0] == 6.9
+    assert sleeps[1] == 8.4
+    assert sleeps[2] == 7.8
+    assert sleeps[3] == 0.0
+    let avg = pumpum.domain.week_sleep_avg(d, "2026-12-31")
+    assert avg > 7.69 && avg < 7.71
+    assert pumpum.domain.sleep_label(avg) == "7h 42m"
+    assert pumpum.domain.sleep_label(0.0) == "—"
+    assert pumpum.domain.week_sleep_avg(d, "2027-02-10") == 0.0
+
+    // ánimo de la semana: el más repetido; sin registros queda vacío
+    assert pumpum.domain.week_mood(d, "2026-12-31") == "Tranquila"
+    assert pumpum.domain.week_mood(d, "2027-02-10").is_empty()
+
+    // peso: último registro con peso y variación del mes
+    let last_date = ""
+    let last_weight = 0.0
+    match pumpum.domain.weight_latest(d) {
+        .Some(w) => {
+            last_date = w.date.clone()
+            last_weight = w.weight
+        },
+        .None => (),
+    }
+    assert last_date == "2026-12-30"
+    assert last_weight == 62.4
+    assert pumpum.domain.weight_latest(pumpum.domain.empty_data()) is .None
+    let delta = pumpum.domain.weight_month_delta(d, "2026-12")
+    assert delta < -0.39 && delta > -0.41
+    assert pumpum.domain.weight_month_delta(d, "2027-01") == 0.0
+    assert pumpum.domain.comma1(62.4) == "62,4"
+    assert pumpum.domain.comma1(62.45) == "62,5"
+    assert pumpum.domain.signed_comma1(-0.4) == "− 0,4"
+    assert pumpum.domain.signed_comma1(0.8) == "+ 0,8"
+
+    // guardar el registro de hoy actualiza si existe o agrega si falta
+    pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2026-12-30", water: 8, sleep: 8.0, mood: "Con energía", weight: 62.3, note: "Mejor" })
+    assert d.health.len() == 4u64
+    let actualizado = pumpum.domain.health_for(d, "2026-12-30")
+    assert actualizado.water == 8
+    assert actualizado.sleep == 8.0
+    assert actualizado.mood == "Con energía"
+    assert actualizado.weight == 62.3
+    assert actualizado.note == "Mejor"
+    pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2026-12-31", water: 3, sleep: 7.0, mood: "Tranquila", weight: 62.2, note: "" })
+    assert d.health.len() == 5u64
+    assert pumpum.domain.health_for(d, "2026-12-31").water == 3u64
+    // el resto del AppData sigue intacto
+    assert d.settings.name == "Kanna"
+    assert d.transactions.len() == 0u64
+}
+
+test "ajustes: acento, idioma e inicial normalizados y settings_save preserva el resto" {
+    // acentos de Configuración: "summit" (semilla) es el violeta; desconocidos caen a violeta
+    assert pumpum.domain.accent_key("summit") == "violet"
+    assert pumpum.domain.accent_key("violet") == "violet"
+    assert pumpum.domain.accent_key("lilac") == "lilac"
+    assert pumpum.domain.accent_key("gold") == "gold"
+    assert pumpum.domain.accent_key("green") == "green"
+    assert pumpum.domain.accent_key("rose") == "rose"
+    assert pumpum.domain.accent_key("turquesa") == "violet"
+    assert pumpum.domain.ACCENTS[0] == "violet"
+    assert pumpum.domain.ACCENTS[4] == "rose"
+
+    // selector de idioma: etiqueta legible y ciclo de 3
+    assert pumpum.domain.language_label("es-LA") == "Español (Latinoamérica)"
+    assert pumpum.domain.language_label("es-ES") == "Español (España)"
+    assert pumpum.domain.language_label("en-US") == "English (US)"
+    assert pumpum.domain.language_label("xx") == "Español (Latinoamérica)"
+    assert pumpum.domain.next_language("es-LA") == "es-ES"
+    assert pumpum.domain.next_language("es-ES") == "en-US"
+    assert pumpum.domain.next_language("en-US") == "es-LA"
+    assert pumpum.domain.next_language("xx") == "es-ES"
+
+    // inicial del avatar: primera letra no vacía en mayúscula; sin nombre queda "?"
+    assert pumpum.domain.initial_of("Camila") == "C"
+    assert pumpum.domain.initial_of("kanna") == "K"
+    assert pumpum.domain.initial_of("  ") == "?"
+    assert pumpum.domain.initial_of("") == "?"
+
+    // settings_save reemplaza solo settings y conserva el resto del AppData
+    let d = full_fixture()
+    pumpum.domain.settings_save(mut d, pumpum.domain.Settings {
+        name: "Camila",
+        word: "Foco",
+        year: 2028,
+        accent: "rose",
+        autostart: true,
+        pin_enabled: true,
+        pin: "4821",
+        language: "es-ES",
+    })
+    assert d.settings.name == "Camila"
+    assert d.settings.word == "Foco"
+    assert d.settings.year == 2028
+    assert d.settings.accent == "rose"
+    assert d.settings.autostart
+    assert d.settings.pin_enabled
+    assert d.settings.pin == "4821"
+    assert d.settings.language == "es-ES"
+    assert d.goals.len() == 1u64
+    assert d.habits.len() == 1u64
+    assert d.transactions.len() == 2u64
+    assert d.notify.daily_time == "09:00"
+    assert d.next_id == 900
+}
+
+test "respaldo: exportar escribe data/goals.export.json y respaldar/importar hace round-trip completo" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let td = std.r#test.TempDir.with_prefix("goals_app_backup")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("GOALS_HOME", home)
+
+            // sin respaldo previo, importar no devuelve nada
+            assert pumpum.domain.backup_file() == "${home}/data/goals.export.json"
+            assert pumpum.domain.import_backup() is .None
+
+            // exportar el fixture completo crea el archivo y el round-trip no pierde campos
+            let d = full_fixture()
+            assert pumpum.domain.export_backup(d)
+            assert std.sys.Fs.exists(pumpum.domain.backup_file()) ?? false
+            let back = pumpum.domain.import_backup()
+            let enc_before = std.json.encode(d)
+            let enc_after = match back {
+                .Some(b) => std.json.encode(b),
+                .None => "sin respaldo",
+            }
+            assert enc_after == enc_before
+
+            // un archivo corrupto no se importa
+            match (try std.sys.Fs.write_atomic(pumpum.domain.backup_file(), std.bytes.of_str("{roto"))) {
+                .Ok(_) => (),
+                .Err(_) => (),
+            }
+            assert pumpum.domain.import_backup() is .None
+        }
+    }
+}
+
+test "toast: el script inline de PowerShell escapa comillas simples y no depende de scripts/toast.ps1" {
+    // el literal de PowerShell entre comillas simples duplica cada apóstrofe
+    assert pumpum.domain.ps_single_quote("O'Brien") == "O''Brien"
+    assert pumpum.domain.ps_single_quote("sin comillas") == "sin comillas"
+
+    let script = pumpum.domain.toast_script("O'Brien", "Listo: 'hecho' & <ya>")
+    // mismas piezas WinRT que el viejo scripts/toast.ps1
+    assert script.contains("Windows.UI.Notifications.ToastNotificationManager")
+    assert script.contains("Windows.Data.Xml.Dom.XmlDocument")
+    assert script.contains("CreateToastNotifier('Goals')")
+    assert script.contains("template=''ToastGeneric''")
+    assert script.contains("audio silent=''true''")
+    assert script.contains("SecurityElement]::Escape")
+    // sin comillas dobles que PowerShell reinterpretaría en -Command
+    assert !script.contains("\"")
+    // título y cuerpo escapados para PowerShell
+    assert script.contains("'O''Brien'")
+    assert script.contains("'Listo: ''hecho'' & <ya>'")
+    assert !script.contains("toast.ps1")
+}
+
+test "notificaciones: leer una, leer todas, ordenar por id y limpiar la bandeja" {
+    let d = pumpum.domain.default_data()
+    assert d.notifications.len() == 2u64
+    assert pumpum.domain.unread_count(d) == 2u64
+
+    // ordenadas de la más nueva a la más vieja
+    let list = pumpum.domain.notifications_newest(d)
+    assert list.len() == 2u64
+    assert list[0].id == 702u64
+    assert list[1].id == 701u64
+
+    // leer una sola marca solo esa
+    pumpum.domain.notification_read(mut d, 701u64)
+    assert d.notifications[0].read
+    assert !d.notifications[1].read
+    assert pumpum.domain.unread_count(d) == 1u64
+
+    // id 0 marca todas
+    pumpum.domain.notification_read(mut d, 0u64)
+    assert pumpum.domain.unread_count(d) == 0u64
+
+    // limpiar deja la bandeja vacía sin tocar el resto del AppData
+    let habits_before = d.habits.len()
+    pumpum.domain.notification_clear(mut d)
+    assert d.notifications.len() == 0u64
+    assert pumpum.domain.unread_count(d) == 0u64
+    assert d.habits.len() == habits_before
+
+    // etiqueta de hora: hoy, ayer, fecha corta y vacío
+    assert pumpum.domain.notif_time_label("2027-01-01 09:00", "2027-01-01") == "Hoy · 09:00"
+    assert pumpum.domain.notif_time_label("2026-12-31 21:30", "2027-01-01") == "Ayer · 21:30"
+    assert pumpum.domain.notif_time_label("2026-12-30 09:00", "2027-01-01") == "30 dic · 09:00"
+    assert pumpum.domain.notif_time_label("", "2027-01-01") == "Reciente"
+}
+
+test "actualizador: comparación de versiones, URLs de release y parseo de SHA256SUMS" {
+    // comparación numérica X.Y.Z (no lexicográfica)
+    assert pumpum.domain.version_newer("0.3.3", "0.3.2")
+    assert pumpum.domain.version_newer("0.4.0", "0.3.9")
+    assert pumpum.domain.version_newer("1.0.0", "0.9.9")
+    assert pumpum.domain.version_newer("0.10.0", "0.9.0")
+    assert pumpum.domain.version_newer("0.3.10", "0.3.9")
+    assert pumpum.domain.version_newer("1.0", "0.9.9")
+    assert !pumpum.domain.version_newer("0.3.2", "0.3.2")
+    assert !pumpum.domain.version_newer("0.3.1", "0.3.2")
+    assert !pumpum.domain.version_newer("0.9.0", "0.10.0")
+    assert !pumpum.domain.version_newer("0.3.0", "0.3")
+    assert !pumpum.domain.version_newer("", "0.3.2")
+    assert !pumpum.domain.version_newer("   ", "0.3.2")
+    // la versión actual del dominio nunca es más nueva que sí misma
+    assert !pumpum.domain.version_newer(pumpum.domain.APP_VERSION, pumpum.domain.APP_VERSION)
+
+    // nombres y URLs de la release de GitHub
+    assert pumpum.domain.update_asset_name("0.3.3") == "Goals-0.3.3-windows-x86_64.zip"
+    assert pumpum.domain.update_zip_url("0.3.3") == "https://github.com/getodevel-source/goals/releases/download/v0.3.3/Goals-0.3.3-windows-x86_64.zip"
+    assert pumpum.domain.update_sums_url("0.3.3") == "https://github.com/getodevel-source/goals/releases/download/v0.3.3/SHA256SUMS.txt"
+
+    // tag de la release a partir de la URL efectiva del redirect de github.com
+    assert pumpum.domain.release_tag_from_url("https://github.com/getodevel-source/goals/releases/tag/v0.3.3") == "v0.3.3"
+    assert pumpum.domain.release_tag_from_url("https://github.com/getodevel-source/goals/releases/tag/v1.0.0\n") == "v1.0.0"
+    assert pumpum.domain.release_tag_from_url("https://github.com/otro/repo/releases/tag/v1.0.0") == ""
+    assert pumpum.domain.release_tag_from_url("https://github.com/getodevel-source/goals/releases") == ""
+    assert pumpum.domain.release_tag_from_url("") == ""
+
+    // SHA256SUMS.txt: `<64 hex>  <archivo>` por línea (formato de build-release)
+    let h1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let h2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let sums = "${h1}  Goals-0.3.3-windows-x86_64.zip\n${h2}  Goals-0.3.2-windows-x86_64.zip\n"
+    assert pumpum.domain.expected_sha_for(sums, "Goals-0.3.3-windows-x86_64.zip") == h1
+    assert pumpum.domain.expected_sha_for(sums, "Goals-0.3.2-windows-x86_64.zip") == h2
+    assert pumpum.domain.expected_sha_for(sums, "Goals-0.9.9-windows-x86_64.zip") == ""
+    assert pumpum.domain.expected_sha_for("", "Goals-0.3.3-windows-x86_64.zip") == ""
+    // una línea cortada o basura no se confunde con un hash
+    assert pumpum.domain.expected_sha_for("${h1}\n", "Goals-0.3.3-windows-x86_64.zip") == ""
+    assert pumpum.domain.expected_sha_for("no-es-un-hash  Goals-0.3.3-windows-x86_64.zip\n", "Goals-0.3.3-windows-x86_64.zip") == ""
+}
+
+test "actualizador: el aplicador inline no escribe .ps1 y reinicia el ejecutable correcto" {
+    // nombre de proceso de Windows: sin extensión .exe
+    assert pumpum.domain.process_name_of("GoalsApp.exe") == "GoalsApp"
+    assert pumpum.domain.process_name_of("goals.exe") == "goals"
+    assert pumpum.domain.process_name_of("GoalsDesktop.EXE") == "GoalsDesktop"
+    assert pumpum.domain.process_name_of("binario") == "binario"
+
+    let script = pumpum.domain.update_apply_script("C:/Goals/data/updates/0.3.3", "C:/Goals", "GoalsApp.exe")
+    // espera a que el proceso termine y, si sigue vivo, lo cierra
+    assert script.contains("Get-Process -Name 'GoalsApp'")
+    assert script.contains("Stop-Process -Force")
+    assert script.contains("Start-Sleep -Milliseconds")
+    // copia los archivos extraídos sobre la carpeta de instalación
+    assert script.contains("Copy-Item -Recurse -Force -Path (Join-Path 'C:/Goals/data/updates/0.3.3' '*')")
+    assert script.contains("-Destination 'C:/Goals'")
+    // relanza la app desde la carpeta de instalación
+    assert script.contains("Start-Process -FilePath (Join-Path 'C:/Goals' 'GoalsApp.exe')")
+    assert script.contains("-WorkingDirectory 'C:/Goals'")
+    assert script.contains("-WindowStyle Hidden")
+    // sin archivos .ps1 ni comillas dobles que `-Command` reinterpretaría
+    assert !script.contains(".ps1")
+    assert !script.contains("\"")
+
+    // el servidor JSON se aplica con el mismo script pero reiniciando goals.exe
+    let srv = pumpum.domain.update_apply_script("C:/Goals/data/updates/0.3.3", "C:/Goals", "goals.exe")
+    assert srv.contains("Get-Process -Name 'goals'")
+    assert srv.contains("Start-Process -FilePath (Join-Path 'C:/Goals' 'goals.exe')")
+    assert !srv.contains("GoalsApp")
+
+    // las comillas simples de una ruta se escapan para PowerShell
+    let q = pumpum.domain.update_apply_script("C:/O'Brien/updates", "C:/Goals", "goals.exe")
+    assert q.contains("'C:/O''Brien/updates'")
+}

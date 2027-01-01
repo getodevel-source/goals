@@ -6,9 +6,8 @@ namespace pumpum
 // (namespace pumpum.domain), compartidos con la app nativa (pumpum.app).
 
 const PORT: u16 = 8787
-const VERSION: str = "0.3.2"
 const PUBLIC_URL: str = "https://geto-1.taile47ce8.ts.net:8444"
-const UPDATE_REPO: str = "getodevel-source/goals"
+// La versión y el actualizador viven en pumpum.domain (domain.blood), compartidos con la app.
 
 // ---------------- routes ----------------
 const ROUTE_HEALTH: u32 = 1
@@ -76,197 +75,6 @@ pub struct SystemInfo {
     pub pin_required: bool,
 }
 
-@derive(std.Json)
-pub struct UpdateInfo {
-    pub current: str,
-    pub latest: str,
-    pub available: bool,
-    pub url: str,
-    pub notes: str,
-    pub error: str,
-}
-
-/// Devuelve el tag de la última release usando el redirect de github.com (sin API, sin rate limit).
-priv fn gh_latest_tag() -> str needs { std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.Command {
-        program: "curl.exe",
-        args: ["-fsSL", "--max-time", "20", "-H", "Cache-Control: no-cache", "-o", "NUL", "-w", "%{url_effective}", "https://github.com/${UPDATE_REPO}/releases/latest"],
-        cwd: "",
-        env: .None,
-        stdout: .Capture,
-        stderr: .Null,
-        timeout_ns: 30_000_000_000,
-        raw_win_args: .None,
-    }
-    let out = std.sys.Process.run_status(cmd)?
-    if !(out.status is .Code { code: 0 }) {
-        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
-    }
-    let raw = out.stdout.trim()
-    let prefix = "https://github.com/${UPDATE_REPO}/releases/tag/"
-    if !raw.starts_with(prefix) {
-        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
-    }
-    raw[prefix.len()..].trim().clone()
-}
-
-priv fn check_update() -> UpdateInfo needs { std.sys.Process } {
-    match (try gh_latest_tag()) {
-        .Ok(tag) => {
-            let latest = if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
-            UpdateInfo {
-                current: VERSION.clone(),
-                latest: latest.clone(),
-                available: latest.len() > 0 && latest != VERSION,
-                url: "https://github.com/${UPDATE_REPO}/releases/download/v${latest}/Goals-${latest}-windows-x86_64.zip",
-                notes: "",
-                error: "",
-            }
-        }
-        .Err(_) => UpdateInfo { current: VERSION.clone(), latest: VERSION.clone(), available: false, url: "", notes: "", error: "No se pudo consultar GitHub (revisá la conexión)." },
-    }
-}
-
-priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
-    let digest = std.crypto.sha256(bytes.view_of())
-    std.enc.hex_str(digest)
-}
-
-priv fn expected_sha_for(sums: str, filename: str) -> str {
-    for line in sums.lines() {
-        let t = line.trim()
-        if t.len() > 66 {
-            let name = t[66..].trim()
-            if name == filename { return t[0..64].clone() }
-        }
-    }
-    ""
-}
-
-/// Descarga la última release, verifica el SHA-256, la descomprime y lanza el aplicador.
-priv fn install_update() -> UpdateInfo needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let info = check_update()
-    if !info.available || info.url.len() == 0 {
-        return info
-    }
-    let dir = "${pumpum.domain.data_home()}/data/updates/${info.latest}"
-    let dir_ok = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo crear la carpeta de actualización"); false } }
-    if !dir_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar la carpeta de la actualización." }
-    }
-    let zip_path = "${dir}/Goals.zip"
-    let dl = std.sys.Command {
-        program: "curl.exe",
-        args: ["-fsSL", "--max-time", "180", "-o", zip_path.clone(), info.url.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 200_000_000_000,
-        raw_win_args: .None,
-    }
-    let dl_ok = match (try std.sys.Process.run_status(dl)) {
-        .Ok(o) => o.status is .Code { code: 0 },
-        .Err(_) => false,
-    }
-    if !dl_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descargar la actualización." }
-    }
-    // SHA256SUMS.txt de la release
-    let sums_path = "${dir}/SHA256SUMS.txt"
-    let asset_name = "Goals-${info.latest}-windows-x86_64.zip"
-    let sums_url = "https://github.com/${UPDATE_REPO}/releases/download/v${info.latest}/SHA256SUMS.txt"
-    let sums_cmd = std.sys.Command {
-        program: "curl.exe",
-        args: ["-fsSL", "--max-time", "30", "-o", sums_path.clone(), sums_url],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 40_000_000_000,
-        raw_win_args: .None,
-    }
-    let sums_ok = match (try std.sys.Process.run_status(sums_cmd)) {
-        .Ok(o) => o.status is .Code { code: 0 },
-        .Err(_) => false,
-    }
-    if !sums_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (falta SHA256SUMS)." }
-    }
-    let sums_opt: std.Option<str> = try { .Some(std.sys.Fs.read_text(sums_path)?) } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo leer SHA256SUMS.txt"); .None } }
-    let sums_text = match sums_opt {
-        .Some(t) => t,
-        .None => { return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (no se pudo leer SHA256SUMS)." } },
-    }
-    let expected = expected_sha_for(sums_text, asset_name)
-    let actual = sha256_file(zip_path)
-    if expected.len() != 64 || expected != actual {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "La verificación SHA-256 falló; no se instaló." }
-    }
-    // extraer con tar.exe (bsdtar lee zip)
-    let extract = std.sys.Command {
-        program: "tar.exe",
-        args: ["-xf", zip_path.clone(), "-C", dir.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 60_000_000_000,
-        raw_win_args: .None,
-    }
-    let ex_ok = match (try std.sys.Process.run_status(extract)) {
-        .Ok(o) => o.status is .Code { code: 0 },
-        .Err(_) => false,
-    }
-    if !ex_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descomprimir la actualización." }
-    }
-    // script aplicador: detiene el server, copia y lo vuelve a iniciar
-    let home = pumpum.domain.data_home()
-    let apply_path = "${home}/data/updates/apply-update.ps1"
-    let apply_script = r#"param([string]$Dest, [string]$Source)
-Start-Sleep -Milliseconds 700
-Get-Process goals -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 900
-Copy-Item -Recurse -Force (Join-Path $Source '*') $Dest
-Start-Process -FilePath (Join-Path $Dest 'goals.exe') -WorkingDirectory $Dest -WindowStyle Hidden
-"#
-    let write_ok = try { std.sys.Fs.write_atomic(apply_path, std.bytes.of_str(apply_script))?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo escribir apply-update.ps1"); false } }
-    if !write_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar el instalador de la actualización." }
-    }
-    let apply_cmd = std.sys.Command {
-        program: "powershell.exe",
-        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", apply_path, "-Dest", home.clone(), "-Source", dir.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 0,
-        raw_win_args: .None,
-    }
-    // detached: la respuesta HTTP vuelve enseguida y el script aplica la actualización en segundo plano
-    let launched = match (try std.sys.spawn_io(apply_cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })) {
-        .Ok(child) => match std.sys.IoChild.detach(move child) {
-            std.Result.Ok { value } => {
-                let _ = value
-                true
-            },
-            std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
-                std.sys.IoChild.abort(move leftover)
-                let _ = error
-                false
-            },
-        },
-        .Err(_) => false,
-    }
-    if !launched {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo iniciar la instalación." }
-    }
-    UpdateInfo { current: info.current, latest: info.latest, available: false, url: info.url, notes: info.notes, error: "" }
-}
-
 // ---------------- persistencia ----------------
 priv fn load_data() -> pumpum.domain.AppData needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let path = pumpum.domain.data_file()
@@ -331,61 +139,11 @@ priv fn decode_body<T: std.Json>(req: http.Request) -> Result<T, str> {
 }
 
 // ---------------- notificaciones del sistema ----------------
-priv fn toast_script_path() -> str needs { std.sys.Env, std.sys.Process } {
-    "${pumpum.domain.data_home()}/scripts/toast.ps1"
-}
-
-/// Dispara una notificación nativa de Windows (toast). Corre PowerShell con timeout corto.
-priv fn show_windows_toast(title: str, body: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    let cmd = std.sys.Command {
-        program: "powershell.exe",
-        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", toast_script_path(), "-Title", title.clone(), "-Body", body.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 15_000_000_000,
-        raw_win_args: .None,
-    }
-    let sent = try {
-        std.sys.Process.run(cmd)?
-        true
-    } catch {
-        _ => {
-            let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
-            false
-        }
-    }
-    if sent { }
-}
+// El toast nativo de Windows vive en pumpum.domain.show_windows_toast (PowerShell inline,
+// sin scripts/toast.ps1 en disco).
 
 // ---------------- autostart (Windows Startup folder) ----------------
-priv fn startup_vbs_path() -> str needs { std.sys.Env } {
-    let appdata = std.sys.Env.var("APPDATA") ?? "C:/Users/juans/AppData/Roaming"
-    "${appdata}/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs"
-}
-
-priv fn exe_path() -> str needs { std.sys.Env, std.sys.Process } {
-    std.sys.Env.var("GOALS_EXE") ?? "${pumpum.domain.exe_dir()}/goals.exe"
-}
-
-priv fn set_autostart(enabled: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let path = startup_vbs_path()
-    if enabled {
-        let content = "Set sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"\"\"${exe_path()}\"\"\", 0, False\r\n"
-        match (try std.sys.Fs.write_atomic(path, std.bytes.of_str(content))) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
-    } else {
-        let exists = std.sys.Fs.exists(path) ?? false
-        if !exists { return true }
-        match (try std.sys.Fs.rename(path, "${path}.off")) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
-    }
-}
+// Lo resuelve pumpum.domain.autostart_apply (única implementación, compartida con la app).
 
 // ---------------- state helpers ----------------
 priv fn saved_response(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -399,7 +157,7 @@ priv fn saved_response(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.
 
 priv fn system_info(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>) -> SystemInfo needs { std.sys.Env, std.sys.Process } {
     let (autostart, pin_required) = std.sync.Shared.with_mutex(state, { d => (d.settings.autostart, d.settings.pin_enabled && d.settings.pin.len() > 0) })
-    SystemInfo { autostart, version: VERSION, data_path: pumpum.domain.data_file(), port: PORT, public_url: PUBLIC_URL, pin_required }
+    SystemInfo { autostart, version: pumpum.domain.APP_VERSION.clone(), data_path: pumpum.domain.data_file(), port: PORT, public_url: PUBLIC_URL, pin_required }
 }
 
 priv fn static_response(req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -445,7 +203,7 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
             let toasts = std.sync.Shared.with_mutex(state, { d => d.notify.system_toasts })
             if toasts {
                 for n in fresh {
-                    show_windows_toast(n.title, n.body)
+                    let _ = pumpum.domain.show_windows_toast(n.title, n.body)
                 }
             }
         }
@@ -619,7 +377,7 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
             },
             ROUTE_AUTOSTART => match (decode_body<AutostartPayload>(req)) {
                 .Ok(p) => {
-                    let ok = set_autostart(p.enabled)
+                    let ok = pumpum.domain.autostart_apply(p.enabled)
                     if !ok { return err_json(500, "no se pudo cambiar el inicio automático") }
                     let _ = std.sync.Shared.with_mutex(state, { mut d => d.settings.autostart = p.enabled })
                     saved_response(state)
@@ -661,14 +419,14 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
                         d.notify.system_toasts
                     } })
                     let resp = saved_response(state)
-                    if toast { show_windows_toast(title, body) }
+                    if toast { let _ = pumpum.domain.show_windows_toast(title, body) }
                     resp
                 }
                 .Err(m) => err_json(400, m),
             },
-            ROUTE_UPDATE_CHECK => http.Response.json(200, check_update()),
+            ROUTE_UPDATE_CHECK => http.Response.json(200, pumpum.domain.check_update()),
             ROUTE_UPDATE_INSTALL => match (decode_body<EmptyPayload>(req)) {
-                .Ok(_) => http.Response.json(200, install_update()),
+                .Ok(_) => http.Response.json(200, pumpum.domain.install_update()),
                 .Err(m) => err_json(400, m),
             },
             _ => err_json(404, "no existe"),

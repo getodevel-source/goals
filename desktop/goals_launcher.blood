@@ -1,13 +1,17 @@
 namespace pumpum.launcher
 
-// Goals desktop launcher (Blood): ensures the local Blood server is running (starts it hidden
-// if not), waits for the port to answer and opens the app in an Edge/Chrome app window.
+// Lanzador de escritorio de Goals (Blood): se asegura de que la API local (goals.exe)
+// responda en http://127.0.0.1:8787/api/health (la arranca oculta si no corre, para
+// mantener viva la API JSON y el acceso por Tailscale) y abre la app nativa GoalsApp.exe.
+// Con GOALS_LAUNCHER_DRY=1 imprime el plan por stdout sin lanzar ningún proceso.
 
 const SERVER_PORT: u16 = 8787
 const SERVER_EXE: str = "goals.exe"
-const SERVER_URL: str = "http://127.0.0.1:8787"
+const APP_EXE: str = "GoalsApp.exe"
+const HEALTH_URL: str = "http://127.0.0.1:8787/api/health"
 
-priv fn is_server_up() -> bool needs { std.sys.Net } {
+// Comprueba que el puerto local acepte conexión TCP (sin depender de curl.exe).
+priv fn port_open() -> bool needs { std.sys.Net } {
     let addr = std.sys.SocketAddr.localhost(SERVER_PORT)
     match (try std.sys.Net.connect(addr, .None)) {
         .Ok(fd) => {
@@ -18,6 +22,38 @@ priv fn is_server_up() -> bool needs { std.sys.Net } {
     }
 }
 
+// La API está arriba si el puerto responde y /api/health devuelve 2xx (curl.exe, que viene
+// con Windows y ya usa el actualizador). Si no hay curl en el sistema nos alcanza con que el
+// puerto acepte conexión, como hacía el lanzador anterior.
+priv fn api_up() -> bool needs { std.sys.Process, std.sys.Net } {
+    if !port_open() { return false }
+    let cmd = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsS", "--max-time", "2", "-o", "NUL", HEALTH_URL.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 4_000_000_000,
+        raw_win_args: .None,
+    }
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => out.status is .Code { code: 0 },
+        .Err(_) => true,
+    }
+}
+
+// Espera hasta 15 s (60 vueltas de 250 ms) a que la API arrancada responda el health check.
+priv fn wait_api_up() -> bool needs { std.sys.Process, std.sys.Net, std.sys.Clock } {
+    loop (i: u64 = 0) {
+        if i >= 60u64 { break false }
+        if api_up() { break true }
+        std.sys.Clock.sleep(std.time.millis(250))
+        continue(i + 1)
+    }
+}
+
+// Carpeta de instalación: GOALS_HOME o la carpeta del propio lanzador.
 priv fn app_dir() -> str needs { std.sys.Env, std.sys.Process } {
     match std.sys.Env.var("GOALS_HOME") {
         .Some(h) => h,
@@ -31,6 +67,7 @@ priv fn app_dir() -> str needs { std.sys.Env, std.sys.Process } {
     }
 }
 
+// Lanza un proceso en segundo plano y lo desacopla del lanzador; devuelve el PID o 0 si falla.
 priv fn spawn_detached(move program: str, move args: Vec<str>, move cwd: str) -> u32 needs { std.sys.Process } {
     let cmd = std.sys.Command { program, args, cwd, env: .None, stdout: .Null, stderr: .Null, timeout_ns: 0, raw_win_args: .None }
     match (try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })) {
@@ -46,54 +83,61 @@ priv fn spawn_detached(move program: str, move args: Vec<str>, move cwd: str) ->
     }
 }
 
-priv fn find_browser() -> str needs { std.sys.Fs, std.sys.Env } {
-    let pf = std.sys.Env.var("ProgramFiles") ?? "C:/Program Files"
-    let pf86 = std.sys.Env.var("ProgramFiles(x86)") ?? "C:/Program Files (x86)"
-    let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
-    let candidates: Vec<str> = [
-        "${pf86}/Microsoft/Edge/Application/msedge.exe",
-        "${pf}/Microsoft/Edge/Application/msedge.exe",
-        "${pf}/Google/Chrome/Application/chrome.exe",
-        "${pf86}/Google/Chrome/Application/chrome.exe",
-        "${local}/Google/Chrome/Application/chrome.exe",
-    ]
-    for c in candidates {
-        if std.sys.Fs.exists(c) ?? false { return c.clone() }
+// GOALS_LAUNCHER_DRY=1 (o cualquier valor distinto de 0) activa el modo simulación.
+priv fn is_dry() -> bool needs { std.sys.Env } {
+    match (std.sys.Env.var("GOALS_LAUNCHER_DRY")) {
+        .Some(v) => v.len() > 0u64 && v != "0",
+        .None => false,
     }
-    "msedge.exe"
+}
+
+// Línea por stdout: Stdio no tiene println, así que se escriben los bytes con salto de línea.
+priv fn out_line(text: str) -> () needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(text)
+    b.push_str("\n")
+    let _ = try { std.sys.Stdio.write_out(b)?; 0u8 } catch { std.sys.IoError { .. } => 0u8 }
+}
+
+// Mensaje de error por stderr y código de salida 1.
+priv fn fail_exit(msg: str) -> u8 needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.eprintln("Goals: ${msg}")
+    1
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let dir = app_dir()
         let server_exe = "${dir}/${SERVER_EXE}"
-        if !is_server_up() {
-            let exists = std.sys.Fs.exists(server_exe) ?? false
-            if exists {
-                let _ = spawn_detached(server_exe, [], dir.clone())
-            }
-            loop (i: u64 = 0) {
-                if i >= 40 { break }
-                if is_server_up() { break }
-                std.sys.Clock.sleep(std.time.millis(250))
-                continue(i + 1)
-            }
+        let app_exe = "${dir}/${APP_EXE}"
+        // La app nativa es el destino del lanzador: sin ella no hay nada que abrir.
+        if !(std.sys.Fs.exists(app_exe) ?? false) {
+            return fail_exit("no se encontró ${app_exe}. Compilá con: blood build pumpum.app.main -o .\\${APP_EXE}")
         }
-        let browser = find_browser()
-        let args: Vec<str> = [
-            "--app=${SERVER_URL}/",
-            "--window-size=1280,860",
-            "--window-position=120,60",
-            "--user-data-dir=${dir}/data/app-profile",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-features=Translate",
-        ]
-        if std.sys.Env.var("GOALS_LAUNCHER_DRY") is .Some {
-            let _ = std.sys.Stdio.eprintln("Goals launcher (dry): servidor en ${SERVER_URL}; abriría ${browser}")
+        let up = api_up()
+        if !up && !(std.sys.Fs.exists(server_exe) ?? false) {
+            return fail_exit("la API no responde en ${HEALTH_URL} y no se encontró ${server_exe}. Compilá con: blood build pumpum.main -o .\\${SERVER_EXE}")
+        }
+        if is_dry() {
+            if up {
+                out_line("Goals launcher (dry): la API ya responde en ${HEALTH_URL}; se omite ${SERVER_EXE}")
+            } else {
+                out_line("Goals launcher (dry): la API no responde en ${HEALTH_URL}; iniciaría ${server_exe} y esperaría hasta 15 s a que responda")
+            }
+            out_line("Goals launcher (dry): abriría ${app_exe}")
             return 0
         }
-        let _ = spawn_detached(browser, args, dir)
+        if !up {
+            if spawn_detached(server_exe.clone(), [], dir.clone()) == 0u32 {
+                return fail_exit("no se pudo iniciar ${server_exe}")
+            }
+            if !wait_api_up() {
+                return fail_exit("el servidor no respondió en ${HEALTH_URL} tras 15 s")
+            }
+        }
+        if spawn_detached(app_exe, [], dir) == 0u32 {
+            return fail_exit("no se pudo iniciar ${APP_EXE}")
+        }
         0
     }
 }

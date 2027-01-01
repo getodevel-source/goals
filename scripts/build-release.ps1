@@ -48,7 +48,6 @@ Copy-Item (Join-Path $root 'goals.exe') $stage
 Copy-Item (Join-Path $root 'GoalsDesktop.exe') $stage
 Copy-Item -Recurse (Join-Path $root 'web') (Join-Path $stage 'web')
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'scripts') | Out-Null
-Copy-Item (Join-Path $root 'scripts\toast.ps1') (Join-Path $stage 'scripts\toast.ps1')
 Copy-Item (Join-Path $root 'scripts\start.ps1') (Join-Path $stage 'scripts\start.ps1')
 Copy-Item (Join-Path $root 'scripts\stop.ps1') (Join-Path $stage 'scripts\stop.ps1')
 Copy-Item (Join-Path $root 'README.md') $stage

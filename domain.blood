@@ -652,6 +652,16 @@ pub fn reset_save(mut d: AppData, p: ResetSave) {
     }
 }
 
+/// Entrada de Reset del mes `mk`; si el mes no tiene reset guardado devuelve una vacía.
+pub fn reset_for(d: AppData, mk: str) -> ResetEntry {
+    for r in d.resets {
+        if r.month == mk {
+            return ResetEntry { month: r.month.clone(), worked: r.worked.clone(), letting_go: r.letting_go.clone(), intention: r.intention.clone(), mood: r.mood.clone(), diary: r.diary.clone() }
+        }
+    }
+    ResetEntry { month: mk.clone(), worked: "", letting_go: "", intention: "", mood: "", diary: "" }
+}
+
 pub fn vision_add(mut d: AppData, p: VisionAdd) {
     let id = d.next_id
     d.next_id += 1
@@ -865,6 +875,25 @@ pub fn done_log_count(d: AppData) -> u64 {
     n
 }
 
+/// Eventos guardados en el mes (mini stat "Días especiales" del Reset).
+pub fn month_event_count(d: AppData, mk: str) -> u64 {
+    let n: u64 = 0u64
+    for e in d.events {
+        if month_of(e.date) == mk { n += 1u64 }
+    }
+    n
+}
+
+/// Marcas de hábitos completadas en el mes (mini stat "Hábitos completados" del Reset).
+pub fn month_habit_marks(d: AppData, mk: str) -> u64 {
+    let n: u64 = 0u64
+    for log in d.habit_logs {
+        if log.done && month_of(log.date) == mk { n += 1u64 }
+    }
+    n
+}
+
+
 pub fn user_points(d: AppData, streak: u64) -> u64 {
     let (_, ms_done) = milestone_totals(d)
     done_log_count(d) * 10u64 + ms_done * 10u64 + streak * 4u64
@@ -883,4 +912,1011 @@ pub fn first_word(s: str) -> str {
     }
     if !found { return s.clone() }
     s[0..end].clone()
+}
+
+// ---------------- calendario y semana (T3) ----------------
+
+/// Días que tiene el mes `m` del año `y`.
+pub fn days_in_month(y: u64, m: u64) -> u64 {
+    match m {
+        1 => 31, 2 => if (y % 4u64 == 0u64 && y % 100u64 != 0u64) || y % 400u64 == 0u64 { 29 } else { 28 },
+        3 => 31, 4 => 30, 5 => 31, 6 => 30, 7 => 31, 8 => 31, 9 => 30, 10 => 31, 11 => 30, _ => 31,
+    }
+}
+
+/// Día de la semana con lunes = 0 (0 lunes … 6 domingo), el orden de la grilla L–D.
+pub fn weekday_mon(y: u64, m: u64, d: u64) -> u64 {
+    (weekday(y, m, d) + 6u64) % 7u64
+}
+
+/// "YYYY-MM" de una fecha "YYYY-MM-DD".
+pub fn month_of(date: str) -> str {
+    if date.len() >= 7u64 { date[0..7].clone() } else { date.clone() }
+}
+
+/// Suma `delta` meses a un "YYYY-MM" (cruza el año en ambos sentidos).
+pub fn month_add(month: str, delta: i64) -> str {
+    if month.len() < 7u64 { return month.clone() }
+    let y = parse_u(month, 0u64, 4u64).to_i64()
+    let m0 = parse_u(month, 5u64, 2u64).to_i64()
+    let m = if m0 < 1i64 { 1i64 } else if m0 > 12i64 { 12i64 } else { m0 }
+    let total = y * 12i64 + (m - 1i64) + delta
+    let ny = total / 12i64
+    let nm = total - ny * 12i64 + 1i64
+    "${ny.to_u64()}-${pad2(nm.to_u64())}"
+}
+
+priv fn month_y_m(month: str) -> (u64, u64) {
+    let y = parse_u(month, 0u64, 4u64)
+    let m = parse_u(month, 5u64, 2u64)
+    (y, if m < 1u64 { 1u64 } else if m > 12u64 { 12u64 } else { m })
+}
+
+/// Celdas vacías antes del día 1 de `month` ("YYYY-MM") en la grilla que empieza en lunes.
+pub fn month_lead(month: str) -> u64 {
+    if month.len() < 7u64 { return 0u64 }
+    let (y, m) = month_y_m(month)
+    weekday_mon(y, m, 1u64)
+}
+
+/// Cantidad de días del mes `month` ("YYYY-MM").
+pub fn month_days(month: str) -> u64 {
+    if month.len() < 7u64 { return 0u64 }
+    let (y, m) = month_y_m(month)
+    days_in_month(y, m)
+}
+
+/// Fecha del lunes de la semana que contiene `date`.
+pub fn week_start_date(date: str) -> str {
+    let q = day_of(date)
+    if q == 0i64 { return date.clone() }
+    let (y, m, d) = civil_from_days(q)
+    date_of(q - weekday_mon(y, m, d).to_i64())
+}
+
+/// Las 7 fechas de la semana de `date`, de lunes a domingo.
+pub fn week_dates(date: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start = day_of(week_start_date(date))
+    for i in 0..7u64 {
+        out.push(date_of(start + i.to_i64()))
+    }
+    out
+}
+
+priv fn short_month_name(m: u64) -> str {
+    match m {
+        1 => "ene", 2 => "feb", 3 => "mar", 4 => "abr", 5 => "may", 6 => "jun",
+        7 => "jul", 8 => "ago", 9 => "sep", 10 => "oct", 11 => "nov", _ => "dic",
+    }
+}
+
+priv fn long_month_name(m: u64) -> str {
+    match m {
+        1 => "enero", 2 => "febrero", 3 => "marzo", 4 => "abril", 5 => "mayo", 6 => "junio",
+        7 => "julio", 8 => "agosto", 9 => "septiembre", 10 => "octubre", 11 => "noviembre", _ => "diciembre",
+    }
+}
+
+priv fn title_month_name(m: u64) -> str {
+    match m {
+        1 => "Enero", 2 => "Febrero", 3 => "Marzo", 4 => "Abril", 5 => "Mayo", 6 => "Junio",
+        7 => "Julio", 8 => "Agosto", 9 => "Septiembre", 10 => "Octubre", 11 => "Noviembre", _ => "Diciembre",
+    }
+}
+
+/// Nombre del día en mayúsculas ("JUEVES") para el kicker del panel del día.
+pub fn day_name_upper(date: str) -> str {
+    if date.len() < 10u64 { return "" }
+    let y = parse_u(date, 0u64, 4u64)
+    let m = parse_u(date, 5u64, 2u64)
+    let d = parse_u(date, 8u64, 2u64)
+    let names: [str; 7] = ["LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO", "DOMINGO"]
+    names[weekday_mon(y, m, d)].clone()
+}
+
+/// "31 de diciembre" para una fecha "YYYY-MM-DD".
+pub fn long_date(date: str) -> str {
+    if date.len() < 10u64 { return date.clone() }
+    let m = parse_u(date, 5u64, 2u64)
+    let d = parse_u(date, 8u64, 2u64)
+    "${d} de ${long_month_name(m)}"
+}
+
+/// "28 dic" para una fecha "YYYY-MM-DD".
+pub fn short_date(date: str) -> str {
+    if date.len() < 10u64 { return date.clone() }
+    let m = parse_u(date, 5u64, 2u64)
+    let d = parse_u(date, 8u64, 2u64)
+    "${d} ${short_month_name(m)}"
+}
+
+/// "Diciembre 2026" para un mes "YYYY-MM".
+pub fn month_label(month: str) -> str {
+    if month.len() < 7u64 { return month.clone() }
+    let (y, m) = month_y_m(month)
+    "${title_month_name(m)} ${y}"
+}
+
+/// "DICIEMBRE 2026" para el kicker de la pantalla.
+pub fn month_label_upper(month: str) -> str {
+    if month.len() < 7u64 { return month.clone() }
+    let (y, m) = month_y_m(month)
+    let up: [str; 12] = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
+    "${up[m - 1u64]} ${y}"
+}
+
+/// "Semana del 28 dic al 3 ene" para la semana L–D que contiene `date`.
+pub fn week_label(date: str) -> str {
+    let w = week_dates(date)
+    if w.len() < 7u64 { return "Semana" }
+    "Semana del ${short_date(w[0])} al ${short_date(w[6])}"
+}
+
+/// Eventos de un día, ordenados por hora de inicio (los sin hora van al final).
+pub fn events_on_day(d: AppData, date: str) -> Vec<Event> {
+    let pool: Vec<Event> = []
+    for e in d.events {
+        if e.date == date { pool.push(e.clone()) }
+    }
+    let out: Vec<Event> = []
+    let last_key: i64 = -1i64
+    let last_id: u64 = 0u64
+    let first = true
+    let guard: u64 = 0u64
+    while out.len() < pool.len() && guard < 128u64 {
+        guard += 1u64
+        let best_i: u64 = 0u64
+        let best_key: i64 = 99999i64
+        let best_id: u64 = 0u64
+        let found = false
+        let i: u64 = 0u64
+        for e in pool {
+            let mm = hhmm_minutes(e.time)
+            let key = if mm < 0i64 { 99999i64 } else { mm }
+            let after = first || key > last_key || (key == last_key && e.id > last_id)
+            if after && (!found || key < best_key || (key == best_key && e.id < best_id)) {
+                best_key = key
+                best_id = e.id
+                best_i = i
+                found = true
+            }
+            i += 1u64
+        }
+        if !found { break }
+        out.push(pool[best_i].clone())
+        last_key = best_key
+        last_id = best_id
+        first = false
+    }
+    out
+}
+
+/// Próximos eventos después de `from_date` (por fecha y hora), hasta `limit`.
+pub fn upcoming_events(d: AppData, from_date: str, limit: u64) -> Vec<Event> {
+    let from_day = day_of(from_date)
+    let pool: Vec<Event> = []
+    for e in d.events {
+        if day_of(e.date) > from_day { pool.push(e.clone()) }
+    }
+    let out: Vec<Event> = []
+    let last_key: i64 = -1i64
+    let last_id: u64 = 0u64
+    let first = true
+    let guard: u64 = 0u64
+    while out.len() < pool.len() && out.len() < limit && guard < 128u64 {
+        guard += 1u64
+        let best_i: u64 = 0u64
+        let best_key: i64 = 0i64
+        let best_id: u64 = 0u64
+        let found = false
+        let i: u64 = 0u64
+        for e in pool {
+            let mm = hhmm_minutes(e.time)
+            let mins = if mm < 0i64 { 0i64 } else { mm }
+            let key = day_of(e.date) * 10000i64 + mins
+            let after = first || key > last_key || (key == last_key && e.id > last_id)
+            if after && (!found || key < best_key || (key == best_key && e.id < best_id)) {
+                best_key = key
+                best_id = e.id
+                best_i = i
+                found = true
+            }
+            i += 1u64
+        }
+        if !found { break }
+        out.push(pool[best_i].clone())
+        last_key = best_key
+        last_id = best_id
+        first = false
+    }
+    out
+}
+
+/// Racha de un hábito puntual: días seguidos con log `done` hasta hoy (o ayer si hoy aún no está marcado).
+pub fn habit_streak_for(d: AppData, habit_id: u64, today: str) -> u64 {
+    let day = day_of(today)
+    if day == 0i64 { return 0u64 }
+    if !habit_done(d, habit_id, date_of(day)) { day -= 1i64 }
+    let n: u64 = 0u64
+    while n < 365u64 {
+        if !habit_done(d, habit_id, date_of(day)) { break }
+        n += 1u64
+        day -= 1i64
+    }
+    n
+}
+
+// ---------------- Money y Health (T5) ----------------
+
+/// Nombre del mes en MAYÚSCULAS ("DICIEMBRE") para el kicker de Money.
+pub fn month_name_upper(mk: str) -> str {
+    let m0 = if mk.len() >= 7u64 { parse_u(mk, 5u64, 2u64) } else { 1u64 }
+    let m = if m0 < 1u64 { 1u64 } else if m0 > 12u64 { 12u64 } else { m0 }
+    let names: [str; 12] = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
+    names[m - 1u64].clone()
+}
+
+/// Mes cuyas finanzas muestra Money: el mes de `today` si tiene movimientos,
+/// si no el mes del movimiento más reciente, y si no hay ninguno el mes de `today`.
+pub fn money_month(d: AppData, today: str) -> str {
+    let cur = month_of(today)
+    let has_cur = false
+    let latest = cur.clone()
+    let latest_day = -1i64
+    for t in d.transactions {
+        if month_of(t.date) == cur { has_cur = true }
+        let day = day_of(t.date)
+        if day > latest_day {
+            latest_day = day
+            latest = month_of(t.date)
+        }
+    }
+    if has_cur { cur } else { latest }
+}
+
+/// Monto en valor absoluto (los gastos pueden venir cargados en negativo).
+pub fn abs_amount(amount: i64) -> i64 {
+    if amount < 0i64 { -amount } else { amount }
+}
+
+/// Movimientos de un mes ("YYYY-MM") en orden cronológico (fecha y luego id).
+pub fn transactions_in_month(d: AppData, mk: str) -> Vec<Transaction> {
+    let pool: Vec<Transaction> = []
+    for t in d.transactions {
+        if month_of(t.date) == mk { pool.push(t.clone()) }
+    }
+    let out: Vec<Transaction> = []
+    let last_key: i64 = -1i64
+    let guard: u64 = 0u64
+    while out.len() < pool.len() && guard < 512u64 {
+        guard += 1u64
+        let best_i: u64 = 0u64
+        let best_key: i64 = 0i64
+        let found = false
+        let i: u64 = 0u64
+        for t in pool {
+            let key = day_of(t.date) * 1000000i64 + (t.id % 1000000u64).to_i64()
+            if key > last_key && (!found || key < best_key) {
+                best_key = key
+                best_i = i
+                found = true
+            }
+            i += 1u64
+        }
+        if !found { break }
+        out.push(pool[best_i].clone())
+        last_key = best_key
+    }
+    out
+}
+
+/// Ingresos del mes (suma de montos en valor absoluto).
+pub fn month_income(d: AppData, mk: str) -> i64 {
+    let total: i64 = 0i64
+    for t in d.transactions {
+        if month_of(t.date) == mk && t.flow == "income" { total += abs_amount(t.amount) }
+    }
+    total
+}
+
+/// Gastos del mes (suma de montos en valor absoluto).
+pub fn month_expense(d: AppData, mk: str) -> i64 {
+    let total: i64 = 0i64
+    for t in d.transactions {
+        if month_of(t.date) == mk && t.flow == "expense" { total += abs_amount(t.amount) }
+    }
+    total
+}
+
+/// Ahorro del mes = ingresos − gastos.
+pub fn month_savings(d: AppData, mk: str) -> i64 {
+    month_income(d, mk) - month_expense(d, mk)
+}
+
+/// Fila del resumen "Por categoría": nombre, total gastado y parte del total de gastos.
+pub struct CategoryTotal {
+    pub name: str,
+    pub total: i64,
+    pub share: f32,
+}
+
+/// Gastos del mes agrupados por categoría, de mayor a menor.
+pub fn month_expense_categories(d: AppData, mk: str) -> Vec<CategoryTotal> {
+    let names: Vec<str> = []
+    let totals: Vec<i64> = []
+    let grand: i64 = 0i64
+    for t in d.transactions {
+        if month_of(t.date) == mk && t.flow == "expense" {
+            let amt = abs_amount(t.amount)
+            grand += amt
+            let found = false
+            let idx: u64 = 0u64
+            let i: u64 = 0u64
+            for n in names {
+                if n == t.category {
+                    found = true
+                    idx = i
+                }
+                i += 1u64
+            }
+            if found {
+                let j: u64 = 0u64
+                for c in mut totals {
+                    if j == idx { c += amt }
+                    j += 1u64
+                }
+            } else {
+                names.push(t.category.clone())
+                totals.push(amt)
+            }
+        }
+    }
+    let out: Vec<CategoryTotal> = []
+    let guard: u64 = 0u64
+    while out.len() < names.len() && guard < 512u64 {
+        guard += 1u64
+        let best_name = ""
+        let best_total: i64 = -1i64
+        let found = false
+        for i in 0..names.len() {
+            let taken = false
+            for o in out {
+                if o.name == names[i] { taken = true }
+            }
+            if !taken && (!found || totals[i] > best_total) {
+                best_name = names[i].clone()
+                best_total = totals[i]
+                found = true
+            }
+        }
+        if !found { break }
+        let share: f32 = if grand > 0i64 { best_total.to_f32() / grand.to_f32() } else { 0.0 }
+        out.push(CategoryTotal { name: best_name.clone(), total: best_total, share })
+    }
+    out
+}
+
+/// "$ 820.000": monto en pesos con separador de miles es-AR, sin decimales.
+pub fn money_ar(v: i64) -> str {
+    let neg = v < 0i64
+    let n = if neg { -v } else { v }
+    let digits = "${n}"
+    let len = digits.len()
+    let out = ""
+    let i: u64 = 0u64
+    while i < len {
+        let k = len - i
+        out = "${out}${digits[i..i + 1u64]}"
+        if k > 1u64 && (k - 1u64) % 3u64 == 0u64 { out = "${out}." }
+        i += 1u64
+    }
+    if neg { "− $ ${out}" } else { "$ ${out}" }
+}
+
+/// Registro de salud de `date`; si no existe devuelve uno vacío con esa fecha.
+pub fn health_for(d: AppData, date: str) -> HealthDay {
+    for h in d.health {
+        if h.date == date {
+            return HealthDay { date: h.date.clone(), water: h.water, sleep: h.sleep, mood: h.mood.clone(), weight: h.weight, note: h.note.clone() }
+        }
+    }
+    HealthDay { date: date.clone(), water: 0u64, sleep: 0.0, mood: "", weight: 0.0, note: "" }
+}
+
+/// Horas de sueño de los 7 días de la semana L–D de `today` (0.0 si ese día no tiene registro).
+pub fn week_sleeps(d: AppData, today: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for date in week_dates(today) {
+        out.push(health_for(d, date).sleep)
+    }
+    out
+}
+
+/// Promedio de sueño de los días con registro de la semana de `today`.
+pub fn week_sleep_avg(d: AppData, today: str) -> f64 {
+    let sum: f64 = 0.0
+    let n: u64 = 0u64
+    for s in week_sleeps(d, today) {
+        if s > 0.0 {
+            sum += s
+            n += 1u64
+        }
+    }
+    if n == 0u64 { 0.0 } else { sum / n.to_f64() }
+}
+
+/// "7h 38m" a partir de horas decimales ("—" si no hay dato).
+pub fn sleep_label(hours: f64) -> str {
+    if hours <= 0.0 { return "—" }
+    let total = std.f64.round(hours * 60.0).to_i64()
+    let hh = total / 60i64
+    let mm = total - hh * 60i64
+    "${hh}h ${pad2(mm.to_u64())}m"
+}
+
+/// Ánimo más repetido de la semana de `today` (desempata el más reciente); "" si no hay.
+pub fn week_mood(d: AppData, today: str) -> str {
+    let names: Vec<str> = []
+    let counts: Vec<u64> = []
+    let recency: Vec<u64> = []
+    let order: u64 = 0u64
+    for date in week_dates(today) {
+        let h = health_for(d, date)
+        if !h.mood.is_empty() {
+            order += 1u64
+            let found = false
+            let idx: u64 = 0u64
+            let i: u64 = 0u64
+            for n in names {
+                if n == h.mood {
+                    found = true
+                    idx = i
+                }
+                i += 1u64
+            }
+            if found {
+                let j: u64 = 0u64
+                for c in mut counts {
+                    if j == idx { c += 1u64 }
+                    j += 1u64
+                }
+                let k: u64 = 0u64
+                for r in mut recency {
+                    if k == idx { r = order }
+                    k += 1u64
+                }
+            } else {
+                names.push(h.mood.clone())
+                counts.push(1u64)
+                recency.push(order)
+            }
+        }
+    }
+    let best = ""
+    let best_n: u64 = 0u64
+    let best_order: u64 = 0u64
+    for i in 0..names.len() {
+        if counts[i] > best_n || (counts[i] == best_n && recency[i] > best_order) {
+            best = names[i].clone()
+            best_n = counts[i]
+            best_order = recency[i]
+        }
+    }
+    best
+}
+
+/// Último registro con peso cargado (por fecha).
+pub fn weight_latest(d: AppData) -> Option<HealthDay> {
+    let best: Option<HealthDay> = .None
+    let best_day: i64 = -1i64
+    for h in d.health {
+        if h.weight > 0.0 {
+            let day = day_of(h.date)
+            if day >= best_day {
+                best_day = day
+                best = .Some(HealthDay { date: h.date.clone(), water: h.water, sleep: h.sleep, mood: h.mood.clone(), weight: h.weight, note: h.note.clone() })
+            }
+        }
+    }
+    best
+}
+
+/// Variación de peso del mes `mk` (último − primero); 0.0 si hay menos de dos registros.
+pub fn weight_month_delta(d: AppData, mk: str) -> f64 {
+    let first_day = -1i64
+    let first_w = 0.0
+    let last_day = -1i64
+    let last_w = 0.0
+    for h in d.health {
+        if month_of(h.date) == mk && h.weight > 0.0 {
+            let day = day_of(h.date)
+            if first_day < 0i64 || day < first_day {
+                first_day = day
+                first_w = h.weight
+            }
+            if day > last_day {
+                last_day = day
+                last_w = h.weight
+            }
+        }
+    }
+    if first_day < 0i64 || first_day == last_day { return 0.0 }
+    last_w - first_w
+}
+
+/// "62,4": número con coma decimal y un decimal (es-AR).
+pub fn comma1(v: f64) -> str {
+    let neg = v < 0.0
+    let a = if neg { -v } else { v }
+    let scaled = std.f64.round(a * 10.0).to_i64()
+    let whole = scaled / 10i64
+    let frac = scaled - whole * 10i64
+    if neg { "-${whole},${frac}" } else { "${whole},${frac}" }
+}
+
+/// "− 0,4" / "+ 0,8": variación con signo explícito para las notas de peso.
+pub fn signed_comma1(v: f64) -> str {
+    let mag = if v < 0.0 { -v } else { v }
+    let txt = comma1(mag)
+    if v < 0.0 { "− ${txt}" } else if v > 0.0 { "+ ${txt}" } else { txt }
+}
+
+// ---------------- ajustes, respaldo y acento (pantalla Configuración) ----------------
+
+/// Versión visible en Configuración (la misma que reporta /api/system).
+pub const APP_VERSION: str = "0.3.2"
+
+/// URL pública de Tailscale con la que se accede desde el celular.
+pub fn public_url() -> str needs { std.sys.Env } {
+    std.sys.Env.var("GOALS_PUBLIC_URL") ?? "https://geto-1.taile47ce8.ts.net:8444"
+}
+
+/// Acentos ofrecidos por los swatches de Configuración (orden del frame Doop).
+pub const ACCENTS: [str; 5] = ["violet", "lilac", "gold", "green", "rose"]
+
+/// Clave de acento normalizada: la semilla usa "summit" y equivale a "violet";
+/// cualquier valor desconocido cae a "violet".
+pub fn accent_key(name: str) -> str {
+    if name == "summit" || name == "violet" { "violet" }
+    else if name == "lilac" { "lilac" }
+    else if name == "gold" { "gold" }
+    else if name == "green" || name == "emerald" { "green" }
+    else if name == "rose" { "rose" }
+    else { "violet" }
+}
+
+/// Etiqueta legible del idioma guardado en settings.language.
+pub fn language_label(code: str) -> str {
+    if code == "es-ES" { "Español (España)" }
+    else if code == "en-US" { "English (US)" }
+    else { "Español (Latinoamérica)" }
+}
+
+/// Siguiente idioma del selector (ciclo es-LA → es-ES → en-US → es-LA).
+pub fn next_language(code: str) -> str {
+    if code == "es-LA" { "es-ES" }
+    else if code == "es-ES" { "en-US" }
+    else if code == "en-US" { "es-LA" }
+    else { "es-ES" }
+}
+
+/// Inicial para el avatar: primera letra no vacía en mayúscula; sin nombre queda "?".
+pub fn initial_of(name: str) -> str {
+    for ch in name.chars() {
+        if ch == 32u32 || ch == 9u32 || ch == 10u32 || ch == 13u32 { continue }
+        let mapped: u32 = if ch >= 97u32 && ch <= 122u32 { ch - 32u32 } else { ch }
+        let out = ""
+        std.text.push_scalar(mut out, mapped)
+        return out
+    }
+    "?"
+}
+
+/// Única puerta para guardar settings: reemplaza settings y conserva el resto del AppData.
+pub fn settings_save(mut d: AppData, p: Settings) {
+    d.settings = p.clone()
+}
+
+/// Ruta del respaldo exportado: <GOALS_HOME o exe dir>/data/goals.export.json.
+pub fn backup_file() -> str needs { std.sys.Env, std.sys.Process } {
+    "${data_home()}/data/goals.export.json"
+}
+
+/// Escribe el AppData completo como respaldo JSON en data/goals.export.json.
+pub fn export_backup(d: AppData) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let dir = "${data_home()}/data"
+    let made: Option<bool> = try { std.sys.Fs.make_dir_all(dir)?; true }
+    match made {
+        .Some(_) => (),
+        .None => return false,
+    }
+    match (try std.sys.Fs.write_atomic(backup_file(), std.bytes.of_str(std.json.encode(d)))) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+/// Lee data/goals.export.json completo; .None si falta, está corrupto o no decodifica.
+pub fn import_backup() -> Option<AppData> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path = backup_file()
+    let exists = std.sys.Fs.exists(path) ?? false
+    if !exists { return .None }
+    let read_ok: Option<str> = try std.sys.Fs.read_text(path)
+    let text = match read_ok {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    match (try std.json.decode<AppData>(text)) {
+        .Ok(d) => .Some(d),
+        .Err(_) => .None,
+    }
+}
+
+/// Crea o desactiva el acceso directo de inicio de Windows (misma copia que usa el servidor:
+/// %APPDATA%/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs).
+pub fn autostart_apply(enabled: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let appdata = std.sys.Env.var("APPDATA") ?? "C:/Users/juans/AppData/Roaming"
+    let path = "${appdata}/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs"
+    if enabled {
+        let exe = std.sys.Env.var("GOALS_EXE") ?? "${exe_dir()}/goals.exe"
+        let content = "Set sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"\"\"${exe}\"\"\", 0, False\r\n"
+        match (try std.sys.Fs.write_atomic(path, std.bytes.of_str(content))) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    } else {
+        let exists = std.sys.Fs.exists(path) ?? false
+        if !exists { return true }
+        match (try std.sys.Fs.rename(path, "${path}.off")) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    }
+}
+
+// ---------------- bandeja de notificaciones (helpers puros) ----------------
+/// Cantidad de notificaciones sin leer en la bandeja.
+pub fn unread_count(d: AppData) -> u64 {
+    let n: u64 = 0u64
+    for x in d.notifications {
+        if !x.read { n += 1u64 }
+    }
+    n
+}
+
+/// Notificaciones de la más nueva a la más vieja (id descendente) para la bandeja.
+pub fn notifications_newest(d: AppData) -> Vec<Notification> {
+    let out: Vec<Notification> = []
+    for n in d.notifications { out.push(n.clone()) }
+    out.sort_by { a, b =>
+        if a.id > b.id { .Less } else if a.id < b.id { .Greater } else { .Equal }
+    }
+    out
+}
+
+/// Etiqueta legible de `at` ("YYYY-MM-DD HH:MM") relativa a `today`: "Hoy · 09:00",
+/// "Ayer · 21:30", "30 dic · 09:00"; vacío o inválido → "Reciente".
+pub fn notif_time_label(at: str, today: str) -> str {
+    let s = at.trim()
+    if s.len() < 10u64 {
+        return if s.is_empty() { "Reciente" } else { s.clone() }
+    }
+    let date = s[0..10].clone()
+    let time = if s.len() >= 16u64 {
+        let hm = s[11..16].clone()
+        " · ${hm}"
+    } else {
+        ""
+    }
+    if date == today { return "Hoy${time}" }
+    if today.len() >= 10u64 && day_of(date) == day_of(today) - 1i64 { return "Ayer${time}" }
+    "${short_date(date)}${time}"
+}
+
+// ---------------- toasts nativos de Windows (WinRT por PowerShell inline) ----------------
+/// Escapa un texto para un literal de PowerShell entre comillas simples ('...' → '''...').
+pub fn ps_single_quote(s: str) -> str {
+    s.replace("'", "''")
+}
+
+/// Script PowerShell inline que muestra un toast WinRT nativo (mismo UX que el viejo
+/// scripts/toast.ps1, pero sin archivo en disco). Título y cuerpo van como literales escapados.
+pub fn toast_script(title: str, body: str) -> str {
+    let t = ps_single_quote(title)
+    let b = ps_single_quote(body)
+    // Sin comillas dobles en el script: el XML usa atributos entre comillas simples (escapadas
+    // como '' dentro del literal PowerShell) para que `powershell.exe -Command` no las reinterprete.
+    "try { [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; $$esc = { param($$s) [System.Security.SecurityElement]::Escape([string]$$s) }; $$xml = '<toast><visual><binding template=''ToastGeneric''><text>' + (& $$esc '${t}') + '</text><text>' + (& $$esc '${b}') + '</text></binding></visual><audio silent=''true''/></toast>'; $$doc = New-Object Windows.Data.Xml.Dom.XmlDocument; $$doc.LoadXml($$xml); $$toast = [Windows.UI.Notifications.ToastNotification]::new($$doc); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Goals').Show($$toast) } catch { exit 1 }"
+}
+
+/// Dispara un toast nativo de Windows con PowerShell inline (`-Command`), sin archivo .ps1.
+/// Devuelve true si el proceso terminó ok; en fallo imprime por stderr y devuelve false.
+pub fn show_windows_toast(title: str, body: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", toast_script(title, body)],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 15_000_000_000,
+        raw_win_args: .None,
+    }
+    let sent = try {
+        std.sys.Process.run(cmd)?
+        true
+    } catch {
+        _ => {
+            let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
+            false
+        }
+    }
+    sent
+}
+
+// ---------------- actualizador (releases de GitHub, sin archivos .ps1) ----------------
+pub const UPDATE_REPO: str = "getodevel-source/goals"
+
+@derive(std.Json)
+pub struct UpdateInfo {
+    pub current: str,
+    pub latest: str,
+    pub available: bool,
+    pub url: str,
+    pub notes: str,
+    pub error: str,
+}
+
+/// Nombre del zip que publica cada release de GitHub.
+pub fn update_asset_name(version: str) -> str {
+    "Goals-${version}-windows-x86_64.zip"
+}
+
+/// URL de descarga del zip de la release `version`.
+pub fn update_zip_url(version: str) -> str {
+    "https://github.com/${UPDATE_REPO}/releases/download/v${version}/${update_asset_name(version)}"
+}
+
+/// URL del SHA256SUMS.txt de la release `version`.
+pub fn update_sums_url(version: str) -> str {
+    "https://github.com/${UPDATE_REPO}/releases/download/v${version}/SHA256SUMS.txt"
+}
+
+/// Tag de release ("vX.Y.Z") a partir de la URL efectiva del redirect de github.com.
+/// Vacío si la URL no apunta a una release de este repo.
+pub fn release_tag_from_url(raw: str) -> str {
+    let prefix = "https://github.com/${UPDATE_REPO}/releases/tag/"
+    let t = raw.trim()
+    if !t.starts_with(prefix) { return "" }
+    t[prefix.len()..].trim().clone()
+}
+
+/// Parte `idx` (0, 1, 2) de una versión con puntos; ausente o sin dígitos vale 0.
+priv fn version_part(v: str, idx: u64) -> u64 {
+    let part: u64 = 0u64
+    let cur: u64 = 0u64
+    let i: u64 = 0u64
+    while i < v.len() {
+        let b = v.byte(i)
+        if b == '.' {
+            if cur == idx { return part }
+            cur += 1u64
+            part = 0u64
+        } else if b >= '0' && b <= '9' {
+            part = part * 10u64 + (b - '0').to_u64()
+        }
+        i += 1u64
+    }
+    if cur == idx { part } else { 0u64 }
+}
+
+/// true si `latest` es más nueva que `current`, comparando X.Y.Z como números
+/// (0.10.0 es más nueva que 0.9.0). Vacía o igual → false.
+pub fn version_newer(latest: str, current: str) -> bool {
+    let a = latest.trim()
+    let b = current.trim()
+    if a.len() == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < 3u64 {
+        let pa = version_part(a, i)
+        let pb = version_part(b, i)
+        if pa > pb { return true }
+        if pa < pb { return false }
+        i += 1u64
+    }
+    false
+}
+
+/// Hash SHA-256 de `filename` según un SHA256SUMS.txt (`<64 hex>  <archivo>` por línea).
+pub fn expected_sha_for(sums: str, filename: str) -> str {
+    for line in sums.lines() {
+        let t = line.trim()
+        if t.len() > 66u64 {
+            let name = t[66..].trim()
+            if name == filename { return t[0..64].clone() }
+        }
+    }
+    ""
+}
+
+/// Nombre de proceso que Windows usa para un ejecutable ("GoalsApp.exe" → "GoalsApp").
+pub fn process_name_of(exe: str) -> str {
+    if exe.ends_with(".exe") || exe.ends_with(".EXE") { exe[0..exe.len() - 4u64].clone() } else { exe.clone() }
+}
+
+/// Script PowerShell inline que aplica una actualización ya extraída: espera a que el
+/// proceso `exe` termine, lo cierra si sigue vivo, copia los archivos de `source` sobre la
+/// carpeta `dest` y relanza la app. Va por `powershell.exe -Command`, sin escribir ningún
+/// .ps1 en disco; sólo usa comillas simples (escapadas) para que `-Command` no las cambie.
+pub fn update_apply_script(source: str, dest: str, exe: str) -> str {
+    let src = ps_single_quote(source)
+    let dst = ps_single_quote(dest)
+    let name = ps_single_quote(process_name_of(exe))
+    let target = ps_single_quote(exe)
+    "$$ErrorActionPreference = 'SilentlyContinue'; for ($$i = 0; $$i -lt 10; $$i++) { if (-not (Get-Process -Name '${name}')) { break }; Start-Sleep -Milliseconds 100 }; Get-Process -Name '${name}' | Stop-Process -Force; Start-Sleep -Milliseconds 900; Copy-Item -Recurse -Force -Path (Join-Path '${src}' '*') -Destination '${dst}'; Start-Process -FilePath (Join-Path '${dst}' '${target}') -WorkingDirectory '${dst}' -WindowStyle Hidden"
+}
+
+/// Devuelve el tag de la última release usando el redirect de github.com (sin API, sin rate limit).
+priv fn gh_latest_tag() -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "20", "-H", "Cache-Control: no-cache", "-o", "NUL", "-w", "%{url_effective}", "https://github.com/${UPDATE_REPO}/releases/latest"],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Null,
+        timeout_ns: 30_000_000_000,
+        raw_win_args: .None,
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code: 0 }) {
+        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
+    }
+    let tag = release_tag_from_url(out.stdout)
+    if tag.len() == 0u64 {
+        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
+    }
+    tag
+}
+
+/// Consulta la última release publicada. Nunca falla: los errores de red vuelven en `error`.
+pub fn check_update() -> UpdateInfo needs { std.sys.Process } {
+    match (try gh_latest_tag()) {
+        .Ok(tag) => {
+            let latest = if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
+            UpdateInfo {
+                current: APP_VERSION.clone(),
+                latest: latest.clone(),
+                available: version_newer(latest, APP_VERSION),
+                url: update_zip_url(latest),
+                notes: "",
+                error: "",
+            }
+        }
+        .Err(_) => UpdateInfo { current: APP_VERSION.clone(), latest: APP_VERSION.clone(), available: false, url: "", notes: "", error: "No se pudo consultar GitHub (revisá la conexión)." },
+    }
+}
+
+/// SHA-256 en hex de un archivo (vacío si no se puede leer).
+priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
+    let digest = std.crypto.sha256(bytes.view_of())
+    std.enc.hex_str(digest)
+}
+
+/// Descarga la última release, verifica su SHA-256, la descomprime con tar.exe y lanza el
+/// aplicador inline que reinicia `exe` desde la carpeta de instalación.
+pub fn install_update_restarting(exe: str) -> UpdateInfo needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let info = check_update()
+    if !info.available || info.url.len() == 0 {
+        return info
+    }
+    let dir = "${data_home()}/data/updates/${info.latest}"
+    let dir_ok = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo crear la carpeta de actualización"); false } }
+    if !dir_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar la carpeta de la actualización." }
+    }
+    let zip_path = "${dir}/Goals.zip"
+    let dl = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "180", "-o", zip_path.clone(), info.url.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 200_000_000_000,
+        raw_win_args: .None,
+    }
+    let dl_ok = match (try std.sys.Process.run_status(dl)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !dl_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descargar la actualización." }
+    }
+    // SHA256SUMS.txt de la release
+    let sums_path = "${dir}/SHA256SUMS.txt"
+    let asset_name = update_asset_name(info.latest)
+    let sums_cmd = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "30", "-o", sums_path.clone(), update_sums_url(info.latest)],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 40_000_000_000,
+        raw_win_args: .None,
+    }
+    let sums_ok = match (try std.sys.Process.run_status(sums_cmd)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !sums_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (falta SHA256SUMS)." }
+    }
+    let sums_opt: std.Option<str> = try { .Some(std.sys.Fs.read_text(sums_path)?) } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo leer SHA256SUMS.txt"); .None } }
+    let sums_text = match sums_opt {
+        .Some(t) => t,
+        .None => { return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (no se pudo leer SHA256SUMS)." } },
+    }
+    let expected = expected_sha_for(sums_text, asset_name)
+    let actual = sha256_file(zip_path)
+    if expected.len() != 64 || expected != actual {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "La verificación SHA-256 falló; no se instaló." }
+    }
+    // extraer con tar.exe (bsdtar lee zip)
+    let extract = std.sys.Command {
+        program: "tar.exe",
+        args: ["-xf", zip_path.clone(), "-C", dir.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 60_000_000_000,
+        raw_win_args: .None,
+    }
+    let ex_ok = match (try std.sys.Process.run_status(extract)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !ex_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descomprimir la actualización." }
+    }
+    // aplicador inline: espera a que el proceso actual termine, copia y relanza la app
+    let home = data_home()
+    let apply_cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", update_apply_script(dir, home, exe)],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 0,
+        raw_win_args: .None,
+    }
+    // detached: la respuesta vuelve enseguida y el aplicador corre en segundo plano
+    let launched = match (try std.sys.spawn_io(apply_cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })) {
+        .Ok(child) => match std.sys.IoChild.detach(move child) {
+            std.Result.Ok { value } => {
+                let _ = value
+                true
+            },
+            std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
+                std.sys.IoChild.abort(move leftover)
+                let _ = error
+                false
+            },
+        },
+        .Err(_) => false,
+    }
+    if !launched {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo iniciar la instalación." }
+    }
+    UpdateInfo { current: info.current, latest: info.latest, available: false, url: info.url, notes: info.notes, error: "" }
+}
+
+/// Actualiza el servidor JSON: al aplicar reinicia goals.exe.
+pub fn install_update() -> UpdateInfo needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    install_update_restarting("goals.exe")
 }
