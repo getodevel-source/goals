@@ -260,9 +260,9 @@ priv fn make_theme(dark: bool, accent: str) -> poraui.theme.Theme {
 }
 
 // ---------------- fuentes de display (fallback de Fraunces) ----------------
-// DirectWrite (pkg/ui en Windows) registra families o archivos .ttf/.otf/.ttc; los
-// .woff2 de web/assets/fonts no se pueden cargar. Usamos Georgia + Georgia Italic,
-// la serif con mejor contraste/italica real instalada en Windows.
+// DirectWrite (pkg/ui en Windows) registra families o archivos .ttf/.otf/.ttc, no .woff2:
+// las fuentes del sistema son la única opción sin assets de fuente en el repo. Usamos
+// Georgia + Georgia Italic, la serif con mejor contraste/itálica real instalada en Windows.
 priv const FACE_DISPLAY: u8 = ui.FACE_USER
 priv const FACE_DISPLAY_ITALIC: u8 = ui.FACE_USER + 1u8
 

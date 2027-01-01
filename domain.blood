@@ -1620,8 +1620,8 @@ pub fn ps_single_quote(s: str) -> str {
     s.replace("'", "''")
 }
 
-/// Script PowerShell inline que muestra un toast WinRT nativo (mismo UX que el viejo
-/// scripts/toast.ps1, pero sin archivo en disco). Título y cuerpo van como literales escapados.
+/// Script PowerShell inline que muestra un toast WinRT nativo: sin archivos auxiliares en
+/// disco. Título y cuerpo van como literales escapados.
 pub fn toast_script(title: str, body: str) -> str {
     let t = ps_single_quote(title)
     let b = ps_single_quote(body)

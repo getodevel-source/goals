@@ -1,6 +1,7 @@
 namespace pumpum.release
 
-// Herramienta de release de Goals (Blood): reemplaza al viejo build-release.ps1.
+// Herramienta de release de Goals (Blood): corre los checks, compila los ejecutables,
+// arma el stage, el zip y los checksums sin scripts externos.
 // Corre blood check, blood lint y blood test, compila los tres ejecutables dentro de
 // dist/Goals-<ver>/, copia README.md y escribe VERSION, arma el zip de la release y
 // genera dist/SHA256SUMS.txt con el SHA-256 del zip. No usa archivos .ps1.
