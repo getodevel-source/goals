@@ -1,76 +1,79 @@
 ---
-title: Reset — cierre de mes
+title: Reset
 owner: TBD
 sources:
   - domain.blood
   - main.blood
+  - app/main.blood
   - main_tests.blood
-  - web/assets/js/views.js
-  - web/assets/js/store.js
-  - web/assets/js/app.js
-  - web/assets/js/util.js
 verified: 74c49c4
 status: current
 ---
 
 # Reset
 
-Cierre de mes del planner: por cada mes (`YYYY-MM`) guarda un registro con lo que funcionó, lo que se suelta, la intención, el ánimo y un diario. Lo usa el dueño de la app como ritual de cierre y se apoya en un recordatorio automático el último día del mes.
+Pantalla `Screen.Reset` de la app (`app/main.blood:draw_reset`): cierre de mes con lo que funcionó, lo que se suelta, la intención, el ánimo, el diario y tres mini stats del mes. Los registros viven en `AppData.resets` (uno por `YYYY-MM`) y los derivados en `pumpum.domain`.
 
-Casos de uso:
+Casos de uso (uno por línea):
 
-- Escribir o editar el Reset del mes visible (`web/assets/js/views.js:resetView`, 334-401).
-- Navegar entre meses con los botones de mes anterior / siguiente (`web/assets/js/app.js:actions['reset-prev']` / `['reset-next']`, 405-406).
-- Recibir el aviso "Cierre de mes" el último día del mes a partir de las 18:00 (`domain.blood:check_due`, 443-451); el aviso es una notificación con `route: "reset"` que abre esta pantalla (`web/assets/js/app.js:actions['notif-open']`, 302-309). El modelo de notificaciones se documenta en [la API HTTP](../../api/http-api.md#notificaciones).
+- Escribir o editar el Reset del mes en curso: lo que funcionó, lo que se suelta, la intención y el diario (`Msg.ResetWorked`, `ResetLetting`, `ResetIntention`, `ResetDiary`).
+- Elegir el ánimo de cierre entre 5 opciones (`Msg.ResetMood`).
+- Guardar el Reset del mes con el botón del encabezado (`Msg.ResetSave` → `reset_save`).
+- Ver las mini stats del mes: hábitos completados, metas activas y días especiales (`month_habit_marks`, `goals.len()`, `month_event_count`).
+- Recibir el aviso "Cierre de mes" el último día a partir de las 18:00 (`domain.blood:check_due`).
 
 ## Components (C4 level 3)
 
 ```mermaid
 flowchart TB
-    subgraph web["SPA web (web/assets/js)"]
-        view["resetView<br/>formulario y contadores"]
-        sel["ui.resetMonth<br/>store.resetFor"]
-        form["forms['reset-save']"]
-        acts["actions reset-prev / reset-next / pick-mood"]
+    subgraph app["App nativa (app/main.blood)"]
+        view["draw_reset<br/>3 prompt cards + Tu ánimo + Diario + mini stats"]
+        cards["prompt_card (textarea con pista) · mood_row · mini_stat"]
+        msgs["Msg: ResetWorked, ResetLetting, ResetIntention, ResetDiary, ResetMood, ResetSave"]
     end
-    subgraph srv["Dominio y servidor Blood (domain.blood + main.blood)"]
-        route["POST /api/reset/save"]
-        save["domain.reset_save"]
-        due["domain.check_due<br/>invocado por Ticker cada 15 s"]
+    subgraph dom["Dominio Blood (domain.blood)"]
+        mut["reset_save (upsert por month) · reset_for"]
+        der["month_habit_marks · month_event_count · month_name_of · month_label"]
     end
-    store[("AppData.resets / AppData.sent<br/>data/goals.json")]
-    view --> sel --> store
-    form -->|"POST /api/reset/save"| route --> save --> store
-    acts --> sel
-    due -->|"Notification kind reset"| store
+    subgraph api["API JSON (main.blood)"]
+        routes["POST /api/reset/save"]
+    end
+    store[("data/goals.json<br/>AppData.resets")]
+    view --> cards
+    msgs --> mut --> store
+    view --> der --> store
+    routes --> mut
 ```
 
 | Component | Responsibility | Code |
 |---|---|---|
-| `resetView` | Renderiza el formulario del mes visible: tres textareas de prompts, selector de ánimo, diario y contadores de eventos/hábitos/metas del mes | `web/assets/js/views.js:resetView` (334-401) |
-| `store.resetFor` | Busca el `ResetEntry` de un `YYYY-MM` o devuelve uno vacío con los campos en `""` | `web/assets/js/store.js:resetFor` (164-166) |
-| `forms['reset-save']` | Envía `month`, `worked`, `letting_go`, `intention`, `mood`, `diary` a `POST /api/reset/save` | `web/assets/js/app.js` (467) |
-| `actions['reset-prev']`, `['reset-next']` | Cambian `state.ui.resetMonth` con `monthShift` y re-renderizan | `web/assets/js/app.js` (405-406, 500-504) |
-| `actions['pick-mood']` | Escribe la etiqueta de ánimo elegida en el input oculto `reset-mood` | `web/assets/js/app.js` (407-412); `web/assets/js/views.js` (376-381) |
-| `App.Goals` route `/api/reset/save` | Gate de PIN, decodifica `ResetSave`, llama a `pumpum.domain.reset_save` y persiste con `saved_response` | `main.blood` (473; ruta en `handle`, 585-587) |
-| `reset_save` | Upsert por `month`: actualiza los 5 campos de texto si el mes existe, si no agrega un `ResetEntry` | `domain.blood:reset_save` (638-653) |
-| `check_due` (Ticker) | Genera la notificación `kind: "reset"` una vez por mes con dedupe en `sent` | `domain.blood:check_due` (443-451); `main.blood:tick` (439-452) |
+| `draw_reset` | Encabezado "Reset de {mes}" con chip del mes y botón "Guardar reset", grilla de 3 tarjetas de escritura, card "Tu ánimo" con 5 opciones, card "Diario" y las tres mini stats | `app/main.blood:draw_reset`, `prompt_card`, `mood_row`, `mini_stat` |
+| `Msg.ResetSave` | Arma `ResetSave` con `s.rst_month` y los textos de los `TextAreaState` + el ánimo elegido, y llama `reset_save` | `app/main.blood:on`, `domain.blood:reset_save` |
+| `Msg.ResetMood` | Alterna el ánimo elegido: tocar el activo lo deja en `""` | `app/main.blood:on` |
+| `reset_for` | Devuelve el `ResetEntry` del mes o una plantilla vacía (la app lo usa para precargar los campos al abrir) | `domain.blood:reset_for` |
+| Mini stats | Hábitos completados (`month_habit_marks`), metas activas (`goals.len()`), días especiales (`month_event_count`) | `app/main.blood:draw_reset` |
+| `App.Goals` ruta `/api/reset/save` | Gate de PIN, decodifica `ResetSave` y persiste | `main.blood:App.Goals.routes`, `handle`; ver [API HTTP](../../api/http-api.md) |
 
 ## Depends on / used by
 
-- El dominio compartido `pumpum.domain` (`domain.blood:1-6`) concentra `ResetEntry`, `reset_save` y `check_due`; lo usan el servidor HTTP (`main.blood`), los tests (`main_tests.blood`) y la app nativa (`app/main.blood:10`).
-- Usa `AppData.resets` y `AppData.sent` (`domain.blood:ResetEntry`, 83-90; `domain.blood:AppData`, 138-154) y el flag `notify.reset_enabled` (`domain.blood:NotifySettings`, 121).
-- Lee `events` y `habit_logs` para los contadores del panel de diario (`web/assets/js/views.js:338-339`) y `goals.length` para el contador de metas activas (`web/assets/js/views.js:392`); no crea referencias a esas entidades.
-- Aporta 15 puntos por cada Reset con algún texto en `worked`, `letting_go`, `intention` o `diary`, según `points()` (`web/assets/js/store.js:77`).
-- La validación de payload y el contrato de la ruta están en [la API HTTP](../../api/http-api.md#reset); los códigos de error comunes en [errors.md](../../operations/errors.md).
-- Sin dependencias externas: escribe y lee solo el JSON local (`main.blood:saved_response`, 391-398; `main.blood:persist_encoded`, 307-316).
+- `AppData.resets` (`domain.blood:ResetEntry`) en `data/goals.json`.
+- Lee `habit_logs` y `events` para las mini stats; ver [Hábitos](../habits/README.md) y [Calendario](../calendar/README.md).
+- El aviso de cierre de mes lo emite `check_due` con `notify.reset_enabled` (clave `reset:<YYYY-MM>`, último día desde las 18:00); ver [Notificaciones](../notifications/README.md).
+
+## Findings
+
+- **La app sólo muestra el mes en curso**: `rst_month` se fija con `month_of(today)` al abrir y no hay botones para navegar a otro mes (la versión web tenía anterior/siguiente).
+- **El guardado reemplaza los cinco campos**: lo que esté vacío en el formulario se guarda como `""` (`reset_save` sobrescribe el registro completo).
+- **El ánimo es excluyente**: tocar otro ánimo reemplaza el anterior; tocar el activo lo limpia.
+- **No hay validación ni confirmación**: guardar no valida contenido y `reset_save` hace upsert por `month` sin preguntar.
+- **Los 15 puntos por Reset de la versión web ya no existen**: `user_points` suma logs, hitos y racha (`domain.blood:user_points`).
 
 ## See also
 
-[Data](data.md) · [States](states.md) · [Flows](flows.md) · [API HTTP](../../api/http-api.md) · [NFR](../../architecture/nfr.md)
+[Datos](data.md) · [Estados](states.md) · [Flujos](flows.md) · [API HTTP](../../api/http-api.md) · [Hábitos](../habits/README.md) · [Calendario](../calendar/README.md)
 
 ## Open questions
 
-- ¿Debe poder borrarse un Reset ya guardado? Hoy no hay ruta de borrado (`main.blood:App.Goals.routes`, 454-490): `TBD (owner: TBD)`.
-- ¿La hora del recordatorio de cierre (18:00 fija, `domain.blood:443`) debe ser configurable como la hora diaria?: `TBD (owner: TBD)`.
-- ¿Se espera guardar más de un Reset por mes o auditoría de versiones? El modelo actual es uno por mes (`domain.blood:reset_save`, 638-653): `TBD (owner: TBD)`.
+- ¿Debe la app permitir navegar a otros meses del Reset? `TBD (owner: TBD)`
+- ¿Debe el Reset aportar puntos o logros? `TBD (owner: TBD)`
+- ¿Debe pedirse confirmación antes de sobrescribir un Reset ya guardado? `TBD (owner: TBD)`

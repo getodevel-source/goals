@@ -1,57 +1,54 @@
 ---
-title: Reset — states
+title: Reset — estados
 owner: TBD
 sources:
   - domain.blood
   - main.blood
-  - main_tests.blood
-  - web/assets/js/views.js
-  - web/assets/js/app.js
+  - app/main.blood
 verified: 74c49c4
 status: current
 ---
 
 # States
 
-`ResetEntry` no tiene campo `status` ni enum: su único estado persistido es el contenido de sus cinco campos de texto, y su ciclo de vida es "mes sin registro → registro guardado → sobrescrito" (`domain.blood:ResetEntry`, 83-90; `domain.blood:reset_save`, 638-653). El otro ciclo con estado relevante es el del aviso de cierre de mes, que se deduplica con la clave `reset:YYYY-MM` en `AppData.sent` (`domain.blood:check_due`, 443-451).
+`ResetEntry` no tiene campo de estado: existe o no existe para un mes (`month`), y el formulario de la app es estado de edición en memoria (`TextAreaState`, `rst_mood`).
 
-## ResetEntry (por mes)
+## Ciclo de vida del Reset de un mes
 
 ```mermaid
 stateDiagram-v2
-    [*] --> SinRegistro: mes sin ResetEntry
-    SinRegistro --> Guardado: POST /api/reset/save [month nuevo]
-    Guardado --> Guardado: POST /api/reset/save [month existente] (sobrescribe)
+    [*] --> sin_reset: el mes no tiene ResetEntry
+    sin_reset --> guardado: reset_save (agrega)
+    guardado --> guardado: reset_save (reemplaza los seis campos)
+    sin_reset --> guardado: reset_save con campos vacíos (agrega vacío)
+    guardado --> [*]
 ```
 
 | From | To | Trigger | Guard | Code |
 |---|---|---|---|---|
-| `SinRegistro` | `Guardado` | `POST /api/reset/save` con un `month` que no está en `resets` | cuerpo decodifica como `ResetSave` y PIN válido (o sin PIN) | `domain.blood:reset_save` (650-652); ruta en `main.blood:handle` (585-587) |
-| `Guardado` | `Guardado` | `POST /api/reset/save` con el mismo `month` | — | `domain.blood:reset_save` (640-649); `main_tests.blood` (114-122) |
+| sin reset | guardado | `Msg.ResetSave` o `POST /api/reset/save` | no existe registro con ese `month` | `domain.blood:reset_save` |
+| guardado | guardado | ídem | existe registro con ese `month`: lo reemplaza completo | `domain.blood:reset_save` |
+| — | (sin cambio) | `Msg.ResetMood` | sólo cambia `s.rst_mood` en memoria hasta guardar | `app/main.blood:on` |
 
-## Aviso de cierre de mes
+## Estados de la UI
 
-```mermaid
-stateDiagram-v2
-    [*] --> SinAviso
-    SinAviso --> Avisado: check_due [reset_enabled y último día del mes y >= 18:00 y clave ausente]
-    Avisado --> Avisado: check_due [clave reset:YYYY-MM ya en sent]
-```
-
-| From | To | Trigger | Guard | Code |
-|---|---|---|---|---|
-| `SinAviso` | `Avisado` | tick del `Ticker` que llama a `check_due` | `notify.reset_enabled` es verdadero, `now_min >= 1080` (18:00), `is_last_day_of_month(today)` y `!already_sent(d, "reset:"+mk)` | `domain.blood:check_due` (443-451); `domain.blood:is_last_day_of_month` (374-385); `main.blood:tick` (439-452) |
-| `Avisado` | `Avisado` | tick siguiente dentro del mismo mes | clave presente en `sent` | `domain.blood:already_sent` (347-352), `domain.blood:check_due` (445-446) |
+| Estado | Condición | Code |
+|---|---|---|
+| Formulario precargado | `reset_for(data, rst_month)` devuelve el registro del mes | `app/main.blood:main` |
+| Formulario vacío | `reset_for` devuelve la plantilla vacía | `domain.blood:reset_for` |
+| Ánimo seleccionado | `s.rst_mood` no vacío; tocar el mismo lo limpia | `app/main.blood:on` |
+| Mini stats | `month_habit_marks`, `goals.len()`, `month_event_count` del mes visible | `app/main.blood:draw_reset` |
 
 ## Findings
 
-- `reset_save` no tiene rama de borrado y `App.Goals.routes` no registra un endpoint de borrado de Reset (`main.blood:454-490`): un `ResetEntry` creado nunca vuelve a `SinRegistro`.
-- `reset_save` sobrescribe los cinco campos con lo recibido, incluidos strings vacíos; el formulario envía `''` cuando el campo se deja en blanco (`web/assets/js/app.js:467`). El código permite así "vaciar" el Reset sin distinguirlo de un Reset nuevo de ese mes.
-- El backend no valida el formato de `month` (`domain.blood:reset_save`, 638-653): un `month` arbitrario crea un registro que la UI nunca muestra (la vista navega solo con `monthShift`, `web/assets/js/app.js:500-504`).
-- `sent` se recorta a 200 claves eliminando las más viejas (`domain.blood:check_due`, 453-455). Dentro del mismo mes, si 200 claves nuevas se agregan antes del siguiente tick (p. ej. muchos avisos de eventos), la clave `reset:YYYY-MM` puede caerse y el aviso de cierre se dispararía de nuevo. El código lo permite; el dedupe no está atado al mes.
-- El aviso usa la hora fija 18:00 (`domain.blood:check_due`, 443) y depende de `is_last_day_of_month`, que calcula bisiesto con `(y % 4 == 0 && y % 100 != 0) || y % 400 == 0` (`domain.blood:is_last_day_of_month`, 374-385); el test `el reset mensual avisa el último día a partir de las 18:00` cubre 30/31 de marzo y febrero de 2028 (`main_tests.blood`, 187-211).
+- **No hay borrado de Reset**: no existe mutación para eliminar un `ResetEntry`; sólo se puede sobrescribir.
+- **Guardar con campos vacíos borra lo anterior**: `reset_save` reemplaza los seis campos, así que un guardado accidental deja el Reset vacío.
+- **El ánimo sin guardar se pierde**: `Msg.ResetMood` no persiste hasta pulsar "Guardar reset".
+- **Sólo el mes en curso**: la pantalla no permite ver ni editar otros meses.
+- **`month` no se valida**: por API se puede guardar un `month` con cualquier texto.
 
 ## Open questions
 
-- ¿Debe bloquearse el guardado con campos vacíos o con `month` mal formado?: `TBD (owner: TBD)`.
-- ¿El dedupe del aviso debe sobrevivir al recorte de 200 claves?: `TBD (owner: TBD)`.
+- ¿Debe existir una mutación para borrar un Reset? `TBD (owner: TBD)`
+- ¿Debe `reset_save` conservar los campos que llegan vacíos? `TBD (owner: TBD)`
+- ¿Debe validarse el formato `YYYY-MM` en el dominio? `TBD (owner: TBD)`
