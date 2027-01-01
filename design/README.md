@@ -47,3 +47,7 @@ Las cinco usan tab bar inferior (Hoy, Agenda, Metas, Hábitos, Más) y las misma
 - `ids.json` — IDs de nodos en Bleed.
 
 Ver también `C:\PROYECTOS\pumpum\brand\` y la guía de diseño en `docs/` (en cuanto se cree).
+
+## Tokens
+
+Los tokens de color y tipografía están en `design/tokens/goals.tokens.json`.
