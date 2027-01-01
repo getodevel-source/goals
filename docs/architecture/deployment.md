@@ -2,17 +2,13 @@
 title: Deployment
 owner: TBD
 sources:
-  - scripts/build-release.ps1
-  - scripts/start.ps1
-  - scripts/stop.ps1
-  - scripts/toast.ps1
+  - tools/release.blood
   - main.blood
   - domain.blood
+  - app/main.blood
   - desktop/goals_launcher.blood
   - package.blood
   - package.lock
-  - web/index.html
-  - web/sw.js
   - README.md
   - AGENTS.md
   - .gitignore
@@ -22,18 +18,17 @@ status: current
 
 # Deployment
 
-Goals no tiene servidor central ni CI: se compila y empaqueta localmente con `scripts/build-release.ps1`, se publica como zip en GitHub (`getodevel-source/goals`) y cada usuario lo instala en su PC (`README.md:70-90`). La app se actualiza desde Configuración → Actualizaciones (`main.blood:check_update`, líneas 113-128; `install_update`, líneas 148-268).
+Goals no tiene servidor central ni CI: se compila y empaqueta localmente con la herramienta Blood `release.exe` (`tools/release.blood`), se publica como zip en GitHub (`getodevel-source/goals`) y cada usuario lo descomprime en su PC (`README.md`). La app se actualiza desde Configuración → Actualizaciones (`domain.blood:check_update`, `domain.blood:install_update_restarting`).
 
 ```mermaid
 flowchart TB
-    dev["Desarrollador<br/>(repo local)"] -->|"blood build"| exes["goals.exe + GoalsDesktop.exe"]
-    exes -->|"scripts/build-release.ps1"| dist["dist/Goals-&lt;ver&gt;/<br/>+ zip + SHA256SUMS.txt"]
+    dev["Desarrollador<br/>(repo local)"] -->|"blood build"| exes["goals.exe + GoalsApp.exe + GoalsDesktop.exe"]
+    exes -->|"release.exe (tools/release.blood)"| dist["dist/Goals-&lt;ver&gt;/<br/>+ zip + SHA256SUMS.txt"]
     dist -->|"gh release create vX.Y.Z"| gh["GitHub release<br/>getodevel-source/goals"]
-    gh -->|"descarga zip + install.ps1"| user["PC del usuario"]
-    user -->|"install.ps1"| local["%LOCALAPPDATA%\\Programs\\Goals"]
-    local -->|"GoalsDesktop.exe"| run["goals.exe :8787<br/>+ ventana Edge/Chrome"]
+    gh -->|"descarga zip"| user["PC del usuario"]
+    user -->|"descomprimir + GoalsDesktop.exe"| run["goals.exe :8787<br/>+ GoalsApp.exe (PoraUI)"]
     run -->|"GET /api/update/check<br/>POST /api/update/install"| gh
-    gh -->|"zip + SHA256SUMS a data/updates/&lt;ver&gt;/"| apply["apply-update.ps1<br/>(detached)"]
+    gh -->|"zip + SHA256SUMS a data/updates/&lt;ver&gt;/"| apply["aplicador PowerShell inline<br/>(detached)"]
     apply -->|"mata goals, copia, reinicia"| run
 ```
 
@@ -41,49 +36,64 @@ flowchart TB
 
 | Ambiente | URL | Dónde corre | Desplegado por | Datos |
 |---|---|---|---|---|
-| Desarrollo local | `http://127.0.0.1:8787` (`README.md:103`) | Repo clonado en la PC; `GOALS_HOME` = raíz del repo (`scripts/start.ps1:11`), `goals.exe` y `GoalsDesktop.exe` en la raíz (`scripts/start.ps1:4`, `AGENTS.md:12-13`) | Manual: `blood build` + `scripts/start.ps1` (`README.md:94-101`) | `<repo>/data/goals.json`; logs en `data/goals.err.log` y `data/goals.out.log` (`scripts/start.ps1:15`) |
-| Instalación de usuario | `http://127.0.0.1:8787` local; opcional `https://geto-1.taile47ce8.ts.net:8444` (`main.blood:PUBLIC_URL`, línea 10) | `%LOCALAPPDATA%\Programs\Goals` (`scripts/build-release.ps1:62`) | `install.ps1` generado por `build-release.ps1` (`:58-78`) o ejecución directa de `GoalsDesktop.exe` desde el zip (`README.md:73`) | `<home>/data/goals.json`, donde `<home>` = `GOALS_HOME` o carpeta del ejecutable (`domain.blood:data_home`, líneas 216-218) |
-| Release publicada | `https://github.com/getodevel-source/goals/releases` (`main.blood:UPDATE_REPO`, línea 11) | GitHub | Manual: commit + tag `vX.Y.Z` + `gh release create` (`AGENTS.md:23`, `README.md:90`) | Assets `Goals-<ver>-windows-x86_64.zip` y `SHA256SUMS.txt` (`scripts/build-release.ps1:80-90`) |
+| Desarrollo local | `http://127.0.0.1:8787` | Repo clonado en la PC; los tres exes en la raíz (`AGENTS.md`) y `GOALS_HOME` opcional apuntando al repo | Manual: `blood build` de los tres entries y ejecutar `GoalsDesktop.exe` / `GoalsApp.exe` | `<repo>/data/goals.json` |
+| Instalación de usuario | `http://127.0.0.1:8787` local; opcional `https://geto-1.taile47ce8.ts.net:8444` (`main.blood:PUBLIC_URL`) | Carpeta descomprimida del zip (por ejemplo `%LOCALAPPDATA%\Programs\Goals`) | Descomprimir `Goals-<ver>-windows-x86_64.zip` y abrir `GoalsDesktop.exe` | `<home>/data/goals.json`, donde `<home>` = `GOALS_HOME` o carpeta del ejecutable (`domain.blood:data_home`) |
+| Release publicada | `https://github.com/getodevel-source/goals/releases` (`domain.blood:UPDATE_REPO`) | GitHub | Manual: commit + tag `vX.Y.Z` + `gh release create` (`AGENTS.md`) | Assets `Goals-<ver>-windows-x86_64.zip` y `SHA256SUMS.txt` |
 
 ## Flujo de build y publicación
 
-1. Actualizar la versión en `package.blood:3`, `main.blood:9` (`VERSION`), `web/index.html:9` y `:17-18`, `:37` (`?v=`) y `web/sw.js:2` (`CACHE`) (`AGENTS.md:23`, `README.md:88`).
-2. Correr `powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 [-SkipBuild] [-NoZip] [-Version X.Y.Z]` (`AGENTS.md:17`). El script:
-   - Toma `Version` del parámetro o de `package.blood` (`scripts/build-release.ps1:13-17`).
-   - Salvo `-SkipBuild`, antepone LLVM y Blood al PATH (`:21`), corre `blood check`, `blood lint`, `blood test` y aborta si alguno falla (`:22-30`), y compila `goals.exe` (`:32-33`) y `GoalsDesktop.exe` (`:35-36`).
-   - Con `-NoZip` termina ahí (`:39`).
-   - Arma el staging `dist/Goals-<ver>/` (`:41-44`) con `goals.exe`, `GoalsDesktop.exe`, `web/`, `scripts/{toast,start,stop}.ps1`, `README.md` y `VERSION` (`:47-55`), y embebe `install.ps1` (`:58-78`).
-   - Comprime `dist/Goals-<ver>-windows-x86_64.zip` (`:80-82`) y escribe `dist/SHA256SUMS.txt` con el SHA-256 del zip (`:85-90`).
-3. Publicar con `gh release create vX.Y.Z dist/Goals-X.Y.Z-windows-x86_64.zip dist/SHA256SUMS.txt` (`README.md:90`). El tag debe ser `v<ver>` porque `check_update()` arma las URLs de descarga con `v${latest}` (`main.blood:121`, `:179`).
+1. Actualizar la versión en `domain.blood` (`pub const APP_VERSION`) y en `package.blood` (`version`). La herramienta de release lee `pumpum.domain.APP_VERSION` para nombrar el stage, el zip y el archivo `VERSION`.
+2. Compilar y correr la herramienta (`AGENTS.md`):
 
-`dist/` está ignorado por git (`.gitignore:11`); los binarios y `data/` también (`.gitignore:2`, `:10`), al igual que `/.refs/` (`.gitignore:12`).
+```powershell
+blood build pumpum.release.main -o .\release.exe
+.\release.exe                # todo
+.\release.exe --skip-build   # sin checks ni builds: copia los exes de la raíz
+.\release.exe --no-zip       # stage sin zip ni SHA256SUMS
+```
 
-El paquete `pumpum` declara las deps de la app nativa (`ui`, `ui.app`, `poraui.core`, `poraui.theme`, `poraui`, `package.blood:7-11`, fijadas en `package.lock:57-80`, `:125-140`), pero `scripts/build-release.ps1` sólo compila `pumpum.main` y `pumpum.launcher.main` (`:32-36`) y el staging no copia `app/` (`:47-55`); el binario local `GoalsApp.exe` no se versiona (`.gitignore:2`).
+   - Salvo `--skip-build`, corre `blood check`, `blood lint` y `blood test` y aborta si alguno falla; compila `goals.exe` (`pumpum.main`), `GoalsApp.exe` (`pumpum.app.main`) y `GoalsDesktop.exe` (`pumpum.launcher.main`) directamente dentro del stage.
+   - Rehace de cero `dist/Goals-<ver>/`, copia `README.md`, escribe `VERSION` con la versión.
+   - Con `--no-zip` termina ahí.
+   - Comprime `dist/Goals-<ver>-windows-x86_64.zip` con `tar.exe` (sólo `goals.exe`, `GoalsApp.exe`, `GoalsDesktop.exe`, `README.md` y `VERSION`) y escribe `dist/SHA256SUMS.txt` con el SHA-256 del zip.
+3. Publicar con `gh release create vX.Y.Z dist/Goals-X.Y.Z-windows-x86_64.zip dist/SHA256SUMS.txt`. El tag debe ser `v<ver>` porque `check_update()` arma las URLs de descarga con `v${latest}` (`domain.blood:update_asset_name`, `update_zip_url`).
+
+`dist/`, `data/`, los `.exe`, `release.exe`, `.blood/` y `/.refs/` están ignorados por git (`.gitignore`).
+
+El paquete `pumpum` declara las deps de la app nativa (`ui`, `ui.app`, `poraui.core`, `poraui.theme`, `poraui`, `package.blood`, fijadas en `package.lock`: `http` en `refs/tags/v0.0.28` y `poraui*` en `v0.4.0`, 21 deps). El ícono de Windows (`assets/goals.ico`) y los metadatos del producto se declaran en `package.blood`.
 
 ## Instalación en la PC del usuario
 
-`install.ps1` (generado en `scripts/build-release.ps1:58-78`) copia todo el contenido a `%LOCALAPPDATA%\Programs\Goals` (`:62-64`) y crea accesos directos `Goals.lnk` en Escritorio y Menú Inicio apuntando a `GoalsDesktop.exe` con ícono `web\assets\icons\goals.ico` (`:65-76`). Al abrir el acceso directo, `GoalsDesktop.exe` comprueba el puerto 8787 (`desktop/goals_launcher.blood:is_server_up`, líneas 10-19), arranca `dir/goals.exe` detached si no responde (`:70-80`), busca Edge/Chrome (`:49-64`) y abre la ventana app con `--app=http://127.0.0.1:8787/` y `--user-data-dir=<dir>/data/app-profile` (`:83-96`).
+No hay instalador: el zip trae los tres ejecutables, `README.md` y `VERSION`. Se descomprime en cualquier carpeta y se abre `GoalsDesktop.exe`, que:
 
-El inicio automático con Windows se configura desde la app: `POST /api/system/autostart` escribe `Goals.vbs` en la carpeta Startup (`main.blood:startup_vbs_path`, líneas 363-366; `set_autostart`, líneas 372-388) y apunta a `GOALS_EXE` o `${exe_dir()}/goals.exe` (`main.blood:exe_path`, líneas 368-370).
+1. verifica que exista `GoalsApp.exe` en la carpeta (`desktop/goals_launcher.blood:main`);
+2. prueba `/api/health` en `127.0.0.1:8787` (curl con fallback TCP, `api_up`);
+3. si la API no responde y `goals.exe` existe, lo arranca detached y espera hasta 15 s (`wait_api_up`);
+4. lanza `GoalsApp.exe` detached.
+
+Los errores salen por stderr con código de salida 1 (`no se encontró ...`, `el servidor no respondió ...`).
+
+El inicio automático con Windows se configura desde la app: `pumpum.domain.autostart_apply` escribe `Goals.vbs` en la carpeta Startup (`domain.blood:1558`) apuntando a `GOALS_EXE` o `${exe_dir()}/goals.exe`.
 
 ## Actualización y rollback
 
-El flujo completo de actualización (check, descarga, verificación SHA-256, `apply-update.ps1`, polling de `/api/health` y recarga) y el rollback manual están documentados en [../operations/deploy-and-rollback.md](../operations/deploy-and-rollback.md). Los archivos temporales de actualización viven en `<home>/data/updates/<ver>/` y el aplicador en `<home>/data/updates/apply-update.ps1` (`main.blood:153`, `:227`); `data/goals.json` no se toca (`main.blood:232`, el script sólo copia `$Source/*` sobre `$Dest`).
+El flujo completo de actualización (check, descarga, verificación SHA-256, aplicador inline, polling de `/api/health` y recarga) y el rollback manual están documentados en [../operations/deploy-and-rollback.md](../operations/deploy-and-rollback.md). Los archivos temporales de actualización viven en `<home>/data/updates/<ver>/` y el aplicador es un script PowerShell generado en memoria (`domain.blood:update_apply_script`), sin archivos `.ps1` en disco; `data/goals.json` no se toca.
 
 ## Desarrollo local
 
-- Toolchain: `blood` en `%LOCALAPPDATA%\Programs\Blood\bin` y LLVM en `%LOCALAPPDATA%\Programs\LLVM\bin` (`AGENTS.md:8`, `scripts/build-release.ps1:21`); `package.lock` fija `http` a `refs/tags/v0.0.28` (`package.lock:37`, `:40`) y `poraui*` a `v0.4.0` (`package.lock:57-80`); el lock tiene 21 deps.
-- Arranque: `scripts/start.ps1` falla si no existe `goals.exe` (`:5`), no hace nada si ya hay un proceso `goals` (`:8-9`), fija `GOALS_HOME` y `GOALS_EXE` (`:11-12`), crea `data/` (`:14`), lanza `goals.exe` oculto con stdout/stderr a `data/goals.out.log` y `data/goals.err.log` (`:15`), espera 900 ms y consulta `/api/health` con timeout de 4 s (`:16-18`). `scripts/stop.ps1:2` mata el proceso `goals`.
-- Puerto `8787` (`main.blood:PORT`, línea 8; `http.serve_with` en `main.blood:682`). Acceso remoto opcional: `tailscale serve --bg --https=8444 http://127.0.0.1:8787` (`README.md:104`, `AGENTS.md:20`), que expone la URL fija de `main.blood:PUBLIC_URL` (`:10`).
-- Prueba del lanzador sin abrir navegador: `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe` (`README.md:105`, `desktop/goals_launcher.blood:92-95`).
+- Toolchain: `blood` en `%LOCALAPPDATA%\Programs\Blood\bin` y LLVM en `%LOCALAPPDATA%\Programs\LLVM\bin` (`AGENTS.md`).
+- Arranque: no hay scripts de arranque; se ejecutan los binarios compilados (`.\GoalsApp.exe`, `.\goals.exe`, `.\GoalsDesktop.exe`). La API escribe su mensaje de arranque y sus errores por stderr.
+- Puerto `8787` (`main.blood:PORT`, `http.serve_with` en `main.blood:main`). Acceso remoto opcional: `tailscale serve --bg --https=8444 http://127.0.0.1:8787` (`README.md`, `AGENTS.md`), que expone la URL fija de `main.blood:PUBLIC_URL`.
+- Prueba del lanzador en seco: `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe` (`README.md`, `desktop/goals_launcher.blood:is_dry`).
+- Renders headless de la app: `GOALS_PORA_SCREEN=<pantalla>` + `.\GoalsApp.exe --headless-render` (`app/main.blood:headless_render`).
 - Detalle paso a paso en [../operations/local-setup.md](../operations/local-setup.md); variables y constantes en [../operations/config.md](../operations/config.md).
 
-> Inferred: al no existir CI ni workflow en el repo (no hay `.github/`), los checks de `build-release.ps1` son el único gate automático antes de publicar; la disciplina de tag y `gh release create` queda a cargo de quien publica (`AGENTS.md:23`).
+> Inferred: al no existir CI ni workflow en el repo (no hay `.github/`), los checks de `release.exe` son el único gate automático antes de publicar; la disciplina de tag y `gh release create` queda a cargo de quien publica (`AGENTS.md`).
 
 ## Open questions
 
 - ¿Quién aprueba publicar una release y qué verificación mínima se exige antes del tag? `TBD (owner: TBD)`
-- ¿Debe haber CI (por ejemplo GitHub Actions) que corra `blood check/lint/test` y `build-release.ps1`? `TBD (owner: TBD)`
+- ¿Debe haber CI (por ejemplo GitHub Actions) que corra `blood check/lint/test` y `release.exe`? `TBD (owner: TBD)`
 - ¿Se soportan otras arquitecturas o versiones de Windows además de Windows 10/11 x86-64? `TBD (owner: TBD)`
 - ¿Cuánto se conservan los directorios `data/updates/<ver>/` en la máquina del usuario? `TBD (owner: TBD)`
-- ¿Cómo se publica la app nativa (`app/`) cuando reemplace a la SPA: mismo zip, instalador aparte u otro nombre de ejecutable? `TBD (owner: TBD)`
+- ¿Conviene volver a tener accesos directos (`Goals.lnk`) en Escritorio/Menú Inicio ahora que no hay instalador? `TBD (owner: TBD)`

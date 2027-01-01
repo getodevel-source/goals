@@ -4,73 +4,48 @@ owner: TBD
 sources:
   - domain.blood
   - main.blood
-  - main_tests.blood
-  - web/assets/js/views.js
-  - web/assets/js/app.js
-  - web/assets/js/util.js
-  - web/assets/js/store.js
+  - app/main.blood
 verified: 74c49c4
 status: current
 ---
 
 # Data model
 
-Los eventos viven en `AppData.events`, un array plano de `Event` sin relaciones con otras entidades (`domain.blood:AppData`, 138-154; `domain.blood:Event`, 54-60). El servidor además guarda en `AppData.sent` la clave de deduplicación del aviso de cada evento por día (`event:<id>:<YYYY-MM-DD>`, `domain.blood:check_due`, 425-427).
+Una entidad, `Event`, dentro de `AppData.events` (`domain.blood`). Se persiste completa en `data/goals.json`.
 
-```mermaid
-erDiagram
-    EVENT {
-        u64 id PK
-        string date "YYYY-MM-DD"
-        string time "HH:MM o vacio"
-        string title
-        string color
-    }
-    REMINDER_KEY {
-        string key "event:id:YYYY-MM-DD"
-    }
-    EVENT ||..|| REMINDER_KEY : "aviso unico por evento y dia en AppData.sent"
-```
+## `Event`
 
-> Inferred: `REMINDER_KEY` no es una entidad persistida aparte; representa la clave `"event:${ev.id}:${today}"` que `check_due` agrega a `AppData.sent` para no repetir el aviso (`domain.blood:417-441`).
-
-## Data dictionary
-
-| Entity.field | Type | Meaning | Valid values | Units / precision | Written by |
-|---|---|---|---|---|---|
-| event.id | `u64` | Identificador del evento | Único; se asigna con `next_id` y se incrementa (`domain.blood:event_add`, 597-601) | — | `event_add` |
-| event.date | `str` | Fecha del evento | `YYYY-MM-DD`; la UI usa `input type="date"` `required` con valor por defecto del día seleccionado (`web/assets/js/app.js:165, 170`); el backend no valida; la grilla filtra con `ev.date.startsWith(mk)` (`web/assets/js/views.js:153-158`) | — | `event_add` |
-| event.time | `str` | Hora del evento | `HH:MM` o `""`; la UI usa `input type="time"` opcional con valor inicial `19:00` y manda `""` si queda vacío (`web/assets/js/app.js:171, 458`); con `""` el detalle muestra "Todo el día" (`web/assets/js/views.js:203`); los avisos requieren `time.len() >= 5` y `HH:MM` válido (`domain.blood:420-421`, `hhmm_minutes`, 354-360) | 24 h, `HH:MM` | `event_add` |
-| event.title | `str` | Título del evento | Texto libre; la UI exige `required` y `maxlength="90"` (`web/assets/js/app.js:168`); el backend no valida | — | `event_add` |
-| event.color | `str` | Clave de color del evento | La UI ofrece `summit`, `gold`, `emerald`, `rose` (`web/assets/js/app.js:173-175`); la semilla usa esos mismos valores (`domain.blood:default_data`, 281-287); las celdas usan `color || 'summit'` (`web/assets/js/views.js:164`); las clases CSS disponibles son `bg-summit`, `bg-gold`, `bg-emerald`, `bg-rose`, `bg-info`, `bg-lilac` (`web/assets/css/app.css`, 159-164); el backend no valida | — | `event_add` |
-
-## Valores derivados en el frontend (no persistidos)
-
-| Valor | Fórmula en código | Entradas | Dónde se muestra |
+| Campo | Tipo | Significado | Reglas |
 |---|---|---|---|
-| Eventos por día del mes visible | Agrupa en un `Map` los eventos cuyo `date` empieza con `YYYY-MM` del mes visible (`s.ui.calMonth` o mes actual) | `events`, `ui.calMonth` | Puntos de color y detalle del día (`web/assets/js/views.js:147-158`) |
-| Puntos del día | Colores únicos de los eventos de esa celda (con `summit` por defecto), máximo 4 | `events[].color` | Celda de la grilla (`web/assets/js/views.js:164`) |
-| Eventos del día seleccionado | Lista de `eventsByDay.get(selected)` ordenada por `String(time).localeCompare` | `events`, `ui.calSelected`, `ui.calMonth` | Panel de detalle del día (`web/assets/js/views.js:170, 201-205`) |
-| Próximos eventos | Eventos con `date >= hoy`, ordenados por `date + time` y recortados a 3 | `events`, fecha local | Bloque "Próximos" (`web/assets/js/views.js:171, 206-210`) |
-| Día de la semana y fecha larga | `DAYS[parseISO(selected).getDay()]` y `fmtLong(selected)` | `ui.calSelected` | Encabezado del panel lateral (`web/assets/js/views.js:199-200`) |
-| Clave de aviso único | `event:<id>:<YYYY-MM-DD>` agregada a `sent` cuando se notifica | `events`, `sent`, fecha local | Estado interno del servidor (`domain.blood:424-435`) |
+| `id` | `u64` | Identificador | `next_id` al crear (`event_add`) |
+| `date` | `str` | Fecha del evento | `YYYY-MM-DD`; la app usa el día seleccionado (`s.cal_sel`); el dominio no valida el formato |
+| `time` | `str` | Hora del evento | `HH:MM` o `""` (todo el día); el formulario arranca en `09:00`; sin hora válida no hay recordatorio |
+| `title` | `str` | Título | Texto libre; la app no agrega si está vacío |
+| `color` | `str` | Clave de color | La app ofrece `summit`, `gold`, `emerald` y `rose`; `tone_of` mapea cualquier desconocido al tono por defecto |
 
-## Reglas de datos observadas en código
+## Cálculos de mes y fecha (`domain.blood`)
 
-- `event_add` guarda los campos tal cual llegan, sin validar formato de fecha/hora ni valores de color (`domain.blood:597-601`); el límite de 90 caracteres del título y los valores de color son restricciones del formulario (`web/assets/js/app.js:168-175`).
-- No hay ruta de edición de eventos: sólo `events/add` y `events/delete` (`main.blood:App.Goals.routes`, 467-468); `event_delete` filtra por `id` y si no existe responde `200` sin cambios (`domain.blood:603-605`).
-- La leyenda de la grilla muestra etiquetas fijas "Metas / Eventos / Hábitos / Fechas especiales" para los colores summit/gold/emerald/rose (`web/assets/js/views.js:189-194`), pero los puntos de las celdas salen exclusivamente de `event.color` (`web/assets/js/views.js:164`); no hay eventos de metas ni de hábitos en el calendario.
-- Los avisos usan la hora local del servidor y el campo `event.time`: si la hora no tiene al menos 5 caracteres o no es `HH:MM` válido, el evento nunca notifica (`domain.blood:420-421`; `hhmm_minutes`, 354-360).
-- La semilla trae 6 eventos del 2026-12-29 al 2027-01-12 con los cuatro colores (`domain.blood:default_data`, 281-287); `next_id` arranca en 600 (`domain.blood:331`).
-- El test `los eventos avisan dentro de la anticipación configurada` cubre ventana de 30 minutos, disparo único y no repetición (`main_tests.blood`, 163-185).
+| Función | Qué hace |
+|---|---|
+| `month_of(date)` | `"YYYY-MM"` de una fecha `"YYYY-MM-DD"` |
+| `month_add(month, delta)` | Suma o resta meses a un `"YYYY-MM"` cruzando el año |
+| `month_lead(month)` | Celdas vacías antes del día 1 en la grilla que empieza en lunes |
+| `month_days(month)` / `days_in_month(y, m)` | Cantidad de días del mes (con años bisiestos) |
+| `weekday_mon(y, m, d)` | Día de la semana con lunes = 0 |
+| `month_name_of(mk)` / `month_label(mk)` / `month_name_upper(mk)` | Etiquetas en español del mes |
+| `day_name_upper(date)` / `long_date(date)` | "JUEVES" y "31 de diciembre" para el panel del día |
+| `events_on_day(d, date)` | Eventos de esa fecha ordenados por hora |
+| `upcoming_events(d, from_date, limit)` | Próximos eventos desde una fecha, ordenados y recortados |
+| `month_event_count(d, mk)` | Eventos del mes (lo usa la mini stat de Reset) |
 
-## Retention
+## Reglas observadas en código
 
-No hay política de retención declarada: los eventos permanecen en `data/goals.json` hasta que se eliminan con `event/delete`, un `import` reemplaza el estado o se edita el archivo. Las claves de aviso en `AppData.sent` se recortan a las 200 más recientes (`domain.blood:check_due`, 453-455). Política objetivo: `TBD (owner: TBD)`; ver [nfr](../../architecture/nfr.md).
+- `event_add` crea con `id = next_id` y guarda los campos tal cual; `event_delete` quita el evento con ese `id`.
+- La grilla agrupa por `month_of(ev.date) == mes visible` y pinta hasta 4 colores únicos por celda.
+- El recordatorio de evento (`check_due`) exige `ev.date == today`, `time` de al menos 5 caracteres y `hhmm_minutes(time) >= 0`, con `0 <= ev_min − now_min <= notify.events_lead`; la clave de dedupe es `event:<id>:<fecha>`.
+- La notificación de evento usa `kind: "event"` y `route: "calendario"`.
 
 ## Open questions
 
-- ¿Debe el servidor validar `date`, `time` y `color` en `events/add`? `TBD (owner: TBD)`
-- ¿Debe existir actualización de eventos (`events/update`)? `TBD (owner: TBD)`
-- Significado esperado de la leyenda de colores de la grilla (`web/assets/js/views.js:189-194`): `TBD (owner: TBD)`
-- Política de retención de eventos pasados: `TBD (owner: TBD)`
+- ¿Debe validarse `date`/`time` en el dominio? `TBD (owner: TBD)`
+- ¿Deben soportarse eventos de varios días? `TBD (owner: TBD)`

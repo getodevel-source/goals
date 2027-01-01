@@ -1,91 +1,80 @@
 ---
-title: Hábitos — descripción general
+title: Hábitos
 owner: TBD
 sources:
   - domain.blood
   - main.blood
+  - app/main.blood
   - main_tests.blood
-  - web/assets/js/views.js
-  - web/assets/js/store.js
-  - web/assets/js/app.js
-  - web/assets/js/util.js
-  - web/assets/css/app.css
 verified: 74c49c4
 status: current
 ---
 
 # Hábitos
 
-Seguimiento semanal de hábitos: cada `Habit` tiene título, categoría y color (`domain.blood:Habit`, 39-44) y cada marca diaria es un `HabitLog` con `habit_id`, `date` y `done` (`domain.blood:HabitLog`, 47-51). La pantalla muestra una matriz semanal con rachas en escritorio y tarjetas de 7 días en móvil; los hábitos también se marcan desde Hoy.
+Pantalla `Screen.Habitos` de la app (`app/main.blood:draw_habitos`): matriz semanal de hábitos (lunes a domingo) con una columna por día, celdas por color, racha por hábito y alta de hábito. El estado vive en `AppData.habits` y `AppData.habit_logs`; los derivados (racha, completados) están en `pumpum.domain`.
 
-La usa el dueño de la app como planner personal (`README.md:3`; datos 100 % locales, `README.md:5`). Casos de uso:
+Casos de uso (uno por línea):
 
-- Ver la matriz de la semana actual (lunes a domingo) con racha por hábito (`web/assets/js/views.js:habitsView`, 277-331).
-- Marcar o desmarcar cualquier día de la semana visible (`POST /api/habits/toggle`).
-- Crear un hábito con categoría y color (`POST /api/habits/add`).
-- Eliminar un hábito junto con todas sus marcas (`POST /api/habits/delete`).
-- Marcar los hábitos de hoy desde la pantalla [Hoy](../today/README.md) (`web/assets/js/views.js:todayView`, 125-139).
-- Recibir notificaciones de logro "Primer paso del día" y "¡Día completo!" (`domain.blood:habit_toggle`, 505-527).
-
-El modelo `Habit`/`HabitLog`, las mutaciones y los logros viven en `domain.blood` (namespace `pumpum.domain`), compartido por el servidor (`main.blood`), los tests y la app nativa (`domain.blood`, 1-5); el servidor HTTP solo enruta y persiste.
+- Ver la matriz de la semana actual con los hábitos y sus marcas por día (`week_dates`, `habit_done`).
+- Cambiar entre vista Hoy y Semana (`Msg.HabModePick`).
+- Marcar o desmarcar un día de un hábito (`Msg.HabitDayToggle` → `habit_toggle`), con logro si corresponde.
+- Ver la racha de cada hábito (`habit_streak_for`) y el total de completados de hoy (`habits_done_count`).
+- Crear un hábito nuevo con título y categoría (`Msg.HabNewAdd` → `habit_add`); borrar sólo por API (`habit_delete`).
 
 ## Components (C4 level 3)
 
 ```mermaid
 flowchart TB
-    subgraph web["SPA web (web/assets/js + css)"]
-        view["habitsView<br/>tabla semanal + tarjetas moviles"]
-        der["store.js<br/>habitDone, habitStreak, dayStreak, monthProgress, weekMissing"]
-        acts["actions<br/>habit-new, habit-delete, habit-toggle"]
-        modal["openHabitModal<br/>titulo, categoria y color"]
-        form["forms['habit-add']"]
-        css["app.css<br/>tabla en escritorio, tarjetas con data-layout=mobile"]
-    end
-    subgraph srv["Servidor Blood (main.blood)"]
-        routes["POST /api/habits/add, toggle, delete"]
+    subgraph app["App nativa (app/main.blood)"]
+        view["draw_habitos<br/>chips (completados hoy, semana) + matriz L–D + form Nuevo hábito"]
+        cell["habit_cell (marca por color, columna de hoy resaltada)"]
+        msgs["Msg: HabModePick, HabFormToggle, HabNewTitle, HabNewCat, HabNewAdd, HabitDayToggle, HabitToggle"]
     end
     subgraph dom["Dominio Blood (domain.blood)"]
-        mut["habit_add, habit_toggle, habit_delete"]
-        notif["push_notification achievement"]
+        der["habit_done · habits_done_count · habit_streak · habit_streak_for · week_dates · week_label"]
+        mut["habit_add · habit_toggle (logros) · habit_delete"]
     end
-    store[("AppData<br/>habits, habit_logs, notifications, sent")]
-    view --> der --> store
-    css --> view
-    acts --> modal --> form -->|"doMutate"| routes
-    acts -->|"doMutate"| routes
-    routes --> mut --> store
-    mut -->|"logro diario con dedupe en sent"| notif --> store
+    subgraph api["API JSON (main.blood)"]
+        routes["POST /api/habits/{add,toggle,delete}"]
+    end
+    store[("data/goals.json<br/>AppData.habits, habit_logs")]
+    view --> cell
+    msgs --> mut --> store
+    msgs --> der --> store
+    routes --> mut
 ```
 
 | Component | Responsibility | Code |
 |---|---|---|
-| `habitsView` | Renderiza la matriz semanal (escritorio) y las tarjetas de 7 días (móvil), con racha, completados de hoy, estado vacío y botones de crear/marcar/eliminar | `web/assets/js/views.js:habitsView` (277-331) |
-| `habitDone` | Indica si existe un log `done: true` para hábito y fecha | `web/assets/js/store.js:habitDone` (49-51) |
-| `habitStreak` | Cuenta días consecutivos con marca del hábito, arrancando hoy o ayer | `web/assets/js/store.js:habitStreak` (53-60) |
-| `dayStreak` | Racha general: días consecutivos con al menos un hábito marcado | `web/assets/js/store.js:dayStreak` (62-69) |
-| `monthProgress` / `weekMissing` | Camino del mes y marcas faltantes de la semana para los derivados de Hoy | `web/assets/js/store.js` (82-102) |
-| `HABIT_COLORS` / `hc` | Definen fondo y color de cada clave de color y caen en `summit` si la clave no existe | `web/assets/js/views.js` (4-12) |
-| `openHabitModal` | Modal de alta con título, categoría y color | `web/assets/js/app.js:openHabitModal` (199-213) |
-| `actions['habit-new']`, `['habit-toggle']`, `['habit-delete']` | Abren el modal, envían toggle con `habit_id` y `date`, o eliminan el hábito | `web/assets/js/app.js` (390-392) |
-| `forms['habit-add']` | Envía `title`, `category` y `color` a `POST /api/habits/add` | `web/assets/js/app.js` (463) |
-| `habit_add`, `habit_toggle`, `habit_delete` | Mutaciones sobre `AppData.habits` y `AppData.habit_logs`; los logros se generan en `habit_toggle` | `domain.blood:habit_add` (481-485), `habit_toggle` (487-528), `habit_delete` (530-533) |
-| Layout móvil | Oculta la tabla y muestra las tarjetas cuando `html[data-layout="mobile"]` | `web/assets/css/app.css` (609-610, 627, 641); `web/assets/js/app.js:applyLayout` |
+| `draw_habitos` | Encabezado "Hábitos", chips con `habits_done_count` y `week_label`, toggle Hoy/Semana, botón "Nuevo hábito", matriz con encabezado de días y una fila por hábito con su racha | `app/main.blood:draw_habitos`, `habit_cell` |
+| `habit_cell` | Celda de la matriz: pintada según `done` y el color del hábito; marca la columna de hoy | `app/main.blood:habit_cell` |
+| `Msg.HabitDayToggle { habit, date }` | Invierte la marca de ese día con `habit_toggle` (puede emitir logros) y guarda | `app/main.blood:on`, `domain.blood:habit_toggle` |
+| `Msg.HabModePick` | Cambia `s.hab_mode` entre `Hoy` y `Semana` (estado de UI, no se persiste) | `app/main.blood:on` |
+| `Msg.HabNewAdd` | Crea el hábito con `habit_add(title, category, color)`; la categoría por defecto y el color salen del índice del hábito nuevo | `app/main.blood:on`, `domain.blood:habit_add` |
+| `habit_streak_for` | Días consecutivos con log `done` de ese hábito, arrancando hoy o ayer | `domain.blood:habit_streak_for` |
+| `App.Goals` rutas `/api/habits/*` | Gate de PIN, decodifica `HabitAdd`/`HabitToggle`/`IdPayload` y persiste | `main.blood:App.Goals.routes`, `handle`; ver [API HTTP](../../api/http-api.md) |
 
 ## Depends on / used by
 
-- Usa `AppData.habits`, `AppData.habit_logs`, `AppData.notifications`, `AppData.sent` y `notify.achievements_enabled` (`domain.blood:AppData`, 138-154; `domain.blood:NotifySettings`, 116-124). El detalle de rutas y payloads está en [API HTTP](../../api/http-api.md).
-- Es usado por [Hoy](../today/README.md): de `habit_logs` derivan la racha general, el camino del mes, los faltantes de la semana y los puntos; de `habits` sale la lista "Hábitos de hoy".
-- Es usado por [Reset](../reset/README.md) para contar las marcas del mes en el diario (`web/assets/js/views.js:resetView`).
-- Sus notificaciones usan `route: "hoy"` (`domain.blood:habit_toggle`, 518, 524).
-- Datos, estados, flujos y tests están en [Datos](data.md), [Estados](states.md) y [Flujos](flows.md).
+- `AppData.habits` (`domain.blood:Habit`) y `AppData.habit_logs` (`domain.blood:HabitLog`) en `data/goals.json`.
+- Es usado por [Hoy](../today/README.md) (`HabitToggle` en la tarjeta "Hábitos de hoy"), por [Reset](../reset/README.md) (`month_habit_marks` en la mini stat de hábitos completados) y por la racha/puntos de Hoy (`habit_streak`, `user_points`).
+- Los logros de hábito los emite `habit_toggle` (`allhabits:<fecha>`, `firsthabit:<fecha>`); ver [Notificaciones](../notifications/README.md).
+
+## Findings
+
+- **La app no edita ni borra hábitos**: sólo crea (`habit_add`) y marca días (`habit_toggle`); `habit_delete` existe únicamente en la API y borra también todos los logs del hábito.
+- **No hay validación de duplicados ni de título vacío en el dominio**: la app descarta el alta si el título queda vacío.
+- **Los días futuros son marcables**: `habit_toggle` no limita la fecha y la matriz permite tocar cualquier celda de la semana.
+- **La vista Hoy/Semana es sólo de UI**: `hab_mode` no se persiste; al reabrir la app vuelve a Semana.
+- **El color del hábito nuevo lo decide la app**: `habit_add` guarda lo que recibe; la pantalla elige el color según el índice.
 
 ## See also
 
-[Datos](data.md) · [Estados](states.md) · [Flujos](flows.md) · [API HTTP](../../api/http-api.md) · [Hoy](../today/README.md) · [Reset](../reset/README.md) · [NFR](../../architecture/nfr.md) · [Clasificación de datos](../../security/data-classification.md)
+[Datos](data.md) · [Estados](states.md) · [Flujos](flows.md) · [API HTTP](../../api/http-api.md) · [Hoy](../today/README.md) · [Reset](../reset/README.md)
 
 ## Open questions
 
-- ¿Debe existir edición de hábitos (título, categoría, color)? Hoy no hay ruta de update ni botón de edición (`main.blood:App.Goals.routes`, 464-466; `web/assets/js/app.js:390-392`). `TBD (owner: TBD)`
-- ¿Los logros deben emitirse sólo al marcar el día de hoy, como dice el comentario del código (`domain.blood:505`), o para cualquier fecha marcada? `TBD (owner: TBD)`
-- ¿Se debe permitir marcar días futuros de la semana? Hoy la matriz y la API lo permiten (`web/assets/js/views.js:290, 303-305`; `domain.blood:habit_toggle`, 494-504). `TBD (owner: TBD)`
-- Política de retención de `habit_logs` históricos: `TBD (owner: TBD)`; ver [nfr](../../architecture/nfr.md).
+- ¿Debe la app permitir borrar y editar hábitos? `TBD (owner: TBD)`
+- ¿Deben bloquearse las marcas en días futuros? `TBD (owner: TBD)`
+- ¿Debe persistirse la preferencia Hoy/Semana? `TBD (owner: TBD)`

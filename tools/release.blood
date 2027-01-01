@@ -1,0 +1,239 @@
+namespace pumpum.release
+
+// Herramienta de release de Goals (Blood): corre los checks, compila los ejecutables,
+// arma el stage, el zip y los checksums sin scripts externos.
+// Corre blood check, blood lint y blood test, compila los tres ejecutables dentro de
+// dist/Goals-<ver>/, copia README.md y escribe VERSION, arma el zip de la release y
+// genera dist/SHA256SUMS.txt con el SHA-256 del zip. No usa archivos .ps1.
+//
+// Compilar (desde la raíz del repo):
+//   blood build pumpum.release.main -o release.exe
+// Correr (con LLVM y Blood en el PATH; el propio tool los agrega al PATH de los hijos):
+//   .\release.exe                todo: checks + builds + stage + zip + SHA256SUMS
+//   .\release.exe --skip-build   saltea checks y builds; usa los exes que ya están en la raíz
+//   .\release.exe --no-zip       checks + builds + stage, sin zip ni SHA256SUMS
+// Sale con código 0 si todo salió bien y 1 si algún paso falló; imprime cada paso por stdout.
+
+const ZIP_SUFFIX: str = "-windows-x86_64.zip"
+const SERVER_EXE: str = "goals.exe"
+const APP_EXE: str = "GoalsApp.exe"
+const LAUNCHER_EXE: str = "GoalsDesktop.exe"
+
+/// Línea por stdout: Stdio no tiene println, así que se escriben los bytes con salto de línea.
+priv fn out_line(text: str) -> () needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(text)
+    b.push_str("\n")
+    let _ = try { std.sys.Stdio.write_out(b)?; 0u8 } catch { std.sys.IoError { .. } => 0u8 }
+}
+
+/// Mensaje de error por stderr y código de salida 1.
+priv fn fail_exit(msg: str) -> u8 needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.eprintln("Goals release: ${msg}")
+    1u8
+}
+
+/// Raíz del repo: la carpeta del propio release.exe (se compila en la raíz).
+priv fn repo_root() -> str needs { std.sys.Process } {
+    match (try std.sys.Process.self_path()) {
+        .Ok(p) => match std.path.parent_view_in(std.path.host_flavor(), p) {
+            .Some(d) => d.to_owned(),
+            .None => ".",
+        },
+        .Err(_) => ".",
+    }
+}
+
+/// PATH con LLVM y Blood adelante, igual que hacía el script de release anterior.
+priv fn path_prefix() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("LOCALAPPDATA") {
+        .Some(l) => "${l}/Programs/LLVM/bin;${l}/Programs/Blood/bin",
+        .None => "",
+    }
+}
+
+/// Entorno para los procesos hijos: el actual con LLVM y Blood al frente del PATH.
+priv fn child_env() -> Vec<str> needs { std.sys.Env } {
+    let prefix = path_prefix()
+    let out: Vec<str> = []
+    let done = false
+    for (k, v) in std.sys.Env.vars() {
+        if (k == "Path" || k == "PATH") && prefix.len() > 0u64 {
+            out.push("${k}=${prefix};${v}")
+            done = true
+        } else {
+            out.push("${k}=${v}")
+        }
+    }
+    if !done && prefix.len() > 0u64 {
+        out.push("Path=${prefix}")
+    }
+    out
+}
+
+/// Ejecuta `program` con `args` en `cwd` heredando la salida; true si terminó con código 0.
+priv fn run_program(program: str, args: Vec<str>, cwd: str, env: Vec<str>) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.Command {
+        program: program.clone(),
+        args: args.clone(),
+        cwd: cwd.clone(),
+        env: .Some(env.clone()),
+        stdout: .Inherit,
+        stderr: .Inherit,
+        timeout_ns: 0,
+        raw_win_args: .None,
+    }
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => {
+            let _ = std.sys.Stdio.eprintln("Goals release: no se pudo ejecutar ${program}")
+            false
+        },
+    }
+}
+
+/// Corre `blood <args>` (usa el blood.exe de LOCALAPPDATA si existe; si no, el del PATH).
+priv fn run_blood(args: Vec<str>, cwd: str, env: Vec<str>) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let exe = "blood"
+    match std.sys.Env.var("LOCALAPPDATA") {
+        .Some(l) => {
+            let p = "${l}/Programs/Blood/bin/blood.exe"
+            if (std.sys.Fs.exists(p) ?? false) { exe = p }
+        },
+        .None => {},
+    }
+    run_program(exe, args, cwd, env)
+}
+
+/// Corre un paso de blood con su título; si falla, imprime el error y devuelve false.
+priv fn blood_step(title: str, args: Vec<str>, cwd: str, env: Vec<str>) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    out_line("-- ${title}")
+    if run_blood(args, cwd, env) { return true }
+    let _ = std.sys.Stdio.eprintln("Goals release: ${title} falló")
+    false
+}
+
+/// Copia un archivo de la raíz al stage; false (con mensaje) si no existe o falla.
+priv fn copy_into(from: str, to: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if !(std.sys.Fs.exists(from) ?? false) {
+        let _ = std.sys.Stdio.eprintln("Goals release: falta ${from}")
+        return false
+    }
+    match (try std.sys.Fs.copy_file(from, to)) {
+        .Ok(_) => true,
+        .Err(_) => {
+            let _ = std.sys.Stdio.eprintln("Goals release: no se pudo copiar ${from} a ${to}")
+            false
+        },
+    }
+}
+
+/// SHA-256 en hex de un archivo (vacío si no se puede leer).
+priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
+    let digest = std.crypto.sha256(bytes.view_of())
+    std.enc.hex_str(digest)
+}
+
+/// Tamaño en bytes de un archivo (0 si no se puede leer).
+priv fn file_size(path: str) -> u64 needs { std.sys.Fs } {
+    match (try std.sys.Fs.read(path)) {
+        .Ok(b) => b.len(),
+        .Err(_) => 0u64,
+    }
+}
+
+/// true si los argumentos piden `name` (std.sys.Env.arg(0) es el primer argumento).
+priv fn has_flag(name: str) -> bool needs { std.sys.Env } {
+    loop (i: u64 = 0u64) {
+        let a = std.sys.Env.arg(i) ?? ""
+        if a.len() == 0u64 { break false }
+        if a == name { break true }
+        continue(i + 1u64)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let root = repo_root()
+        let version = pumpum.domain.APP_VERSION
+        out_line("== Goals release ${version} ==")
+        let skip_build = has_flag("--skip-build")
+        let no_zip = has_flag("--no-zip")
+        let env = child_env()
+
+        // stage: dist/Goals-<ver>/ (se rehace de cero en cada corrida)
+        let dist = "${root}/dist"
+        let stage = "${dist}/Goals-${version}"
+        if (std.sys.Fs.exists(stage) ?? false) {
+            match (try std.sys.Fs.remove_tree(stage)) {
+                .Ok(_) => {},
+                .Err(_) => return fail_exit("no se pudo limpiar ${stage}"),
+            }
+        }
+        match (try std.sys.Fs.make_dir_all(stage)) {
+            .Ok(_) => {},
+            .Err(_) => return fail_exit("no se pudo crear ${stage}"),
+        }
+
+        if skip_build {
+            out_line("-- sin checks ni builds (--skip-build): se copian los exes de la raíz")
+            if !copy_into("${root}/${SERVER_EXE}", "${stage}/${SERVER_EXE}") { return 1u8 }
+            if !copy_into("${root}/${APP_EXE}", "${stage}/${APP_EXE}") { return 1u8 }
+            if !copy_into("${root}/${LAUNCHER_EXE}", "${stage}/${LAUNCHER_EXE}") { return 1u8 }
+        } else {
+            if !blood_step("blood check", ["check"], root, env) { return 1u8 }
+            if !blood_step("blood lint", ["lint"], root, env) { return 1u8 }
+            if !blood_step("blood test", ["test"], root, env) { return 1u8 }
+            if !blood_step("build ${SERVER_EXE}", ["build", "pumpum.main", "-o", "${stage}/${SERVER_EXE}"], root, env) { return 1u8 }
+            if !blood_step("build ${APP_EXE}", ["build", "pumpum.app.main", "-o", "${stage}/${APP_EXE}"], root, env) { return 1u8 }
+            if !blood_step("build ${LAUNCHER_EXE}", ["build", "pumpum.launcher.main", "-o", "${stage}/${LAUNCHER_EXE}"], root, env) { return 1u8 }
+        }
+
+        // documentación y versión dentro de la carpeta de la release
+        out_line("-- copiar README.md y VERSION")
+        if !copy_into("${root}/README.md", "${stage}/README.md") { return 1u8 }
+        match (try std.sys.Fs.write_atomic("${stage}/VERSION", std.bytes.of_str(version))) {
+            .Ok(_) => {},
+            .Err(_) => return fail_exit("no se pudo escribir VERSION"),
+        }
+
+        if no_zip {
+            out_line("Listo (sin zip).")
+            return 0u8
+        }
+
+        // zip de la release con el bsdtar de Windows (tar.exe -a elige el formato por extensión).
+        // Se corre con cwd en dist/ y nombres relativos: bsdtar leería "C:\..." como host:ruta.
+        let zip_name = "Goals-${version}${ZIP_SUFFIX}"
+        let stage_name = "Goals-${version}"
+        let zip = "${dist}/${zip_name}"
+        if (std.sys.Fs.exists(zip) ?? false) {
+            match (try std.sys.Fs.remove(zip)) {
+                .Ok(_) => {},
+                .Err(_) => return fail_exit("no se pudo borrar el zip anterior ${zip}"),
+            }
+        }
+        out_line("-- zip ${zip_name}")
+        let tar_args: Vec<str> = ["-a", "-c", "-f", "${zip_name}", "-C", "${stage_name}", SERVER_EXE, APP_EXE, LAUNCHER_EXE, "README.md", "VERSION"]
+        if !run_program("tar.exe", tar_args, dist, env) {
+            return fail_exit("no se pudo armar ${zip}")
+        }
+
+        // checksums: SHA-256 del zip en dist/SHA256SUMS.txt
+        let hex = sha256_file(zip)
+        if hex.len() != 64u64 {
+            return fail_exit("no se pudo calcular el SHA-256 de ${zip}")
+        }
+        let line = "${hex}  ${zip_name}\n"
+        match (try std.sys.Fs.write_atomic("${dist}/SHA256SUMS.txt", std.bytes.of_str(line))) {
+            .Ok(_) => {},
+            .Err(_) => return fail_exit("no se pudo escribir dist/SHA256SUMS.txt"),
+        }
+        let mb = file_size(zip).to_f64() / 1048576.0
+        out_line("zip: ${zip} (${mb} MB)")
+        out_line("SHA256SUMS.txt:")
+        out_line(line.trim())
+        0u8
+    }
+}

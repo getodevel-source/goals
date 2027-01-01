@@ -1,93 +1,86 @@
 ---
-title: Reset — flows
+title: Reset — flujos
 owner: TBD
 sources:
   - domain.blood
   - main.blood
-  - web/assets/js/views.js
-  - web/assets/js/store.js
-  - web/assets/js/app.js
+  - app/main.blood
 verified: 74c49c4
 status: current
 ---
 
 # Flows
 
-## Guardar el Reset del mes
+## Abrir el Reset del mes
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor U as Usuario
-    participant FE as SPA (resetView + app.js)
-    participant API as App.Goals.handle
+    participant APP as GoalsApp.exe (main → draw_reset)
+    participant DOM as domain.blood
     participant DB as data/goals.json
 
-    U->>FE: completa worked, letting_go, intention, mood, diary y pulsa Guardar reset
-    FE->>FE: forms['reset-save'] arma payload con month oculto y '' por campos vacios
-    FE->>API: POST /api/reset/save (x-goals-pin si existe)
-    alt PIN activo y header incorrecto
-        API-->>FE: 401 {"error":"pin"}
-        FE->>U: limpia goals.pin y muestra pantalla de PIN
-    else JSON que no decodifica como ResetSave
-        API-->>FE: 400 {"error":"json inválido"}
-        FE->>U: toast de error
-    else cuerpo válido
-        API->>API: with_mutex -> pumpum.domain.reset_save (upsert por month)
-        API->>DB: persist_encoded (write_atomic del AppData completo)
-        alt no se pudo escribir
-            API-->>FE: 500 {"error":"no se pudo guardar"}
-            FE->>U: toast de error
-        else persistió
-            API-->>FE: 200 AppData
-            FE->>FE: reemplaza state.data y re-renderiza
-            FE->>U: toast "Reset guardado"
-        end
-    end
+    U->>APP: abre Reset (sidebar → Msg.Nav(.Reset))
+    APP->>DOM: month_of(today) → rst_month; reset_for(data, rst_month)
+    DOM-->>APP: ResetEntry del mes o plantilla vacía
+    APP->>DOM: month_habit_marks, month_event_count, month_name_of
+    APP->>U: encabezado "Reset de {mes}" + chip, 3 tarjetas, ánimo, diario y mini stats
 ```
 
-Idempotencia y fallos, según el código:
+- `rst_month` se fija al abrir la app con el mes de hoy; no hay navegación a otros meses en la pantalla.
+- Si el mes no tiene Reset guardado, los campos aparecen vacíos y el ánimo sin selección.
 
-- El upsert por `month` hace que guardar dos veces seguidas el mismo mes no duplique el registro (`domain.blood:reset_save`, 638-653; `main_tests.blood`, 103-123; forma `data-form="reset-save"` en `web/assets/js/views.js`, 349).
-- La UI no permite edición concurrente: `doMutate` ignora el envío si ya hay un guardado en curso (`if (state.saving) return;`, `web/assets/js/app.js:136`) y bloquea el doble clic hasta que la petición resuelve (`web/assets/js/app.js:135-152`).
-- Ante `401`, `doMutate` borra el PIN de `localStorage` y vuelve a la pantalla de PIN (`web/assets/js/app.js:149`).
-- El `400` con `"json inválido"` lo produce `decode_body` (`main.blood:326-331`) cuando el cuerpo no decodifica como `pumpum.domain.ResetSave` (`main.blood:585-587`); el `500` lo produce `saved_response` (`main.blood:391-398`) cuando `persist_encoded` falla (`main.blood:307-316`).
-- El gate de PIN está en `handle` para toda ruta distinta de `ROUTE_HEALTH` (`main.blood:497-506`).
-- El payload de la ruta y los códigos están en [la API HTTP](../../api/http-api.md#reset); los errores comunes en [errors.md](../../operations/errors.md).
-
-## Recordatorio de cierre de mes
+## Guardar el Reset
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant T as Ticker (cada 15 s)
-    participant API as main.blood (tick)
+    actor U as Usuario
+    participant APP as GoalsApp.exe (draw_reset → on)
+    participant DOM as domain.blood reset_save
     participant DB as data/goals.json
-    participant W as scripts/toast.ps1
-    participant FE as SPA (polling 20 s)
 
-    T->>API: tick()
-    API->>API: pumpum.domain.local_today_hm() -> today, hm
-    API->>API: pumpum.domain.check_due(mut d, today, hm)
-    alt reset_enabled y último día del mes y hm >= 18:00 y sin clave reset:YYYY-MM
-        API->>API: agrega clave a sent y push_notification kind="reset", route="reset"
-        API->>DB: persist_encoded (solo si hay novedades)
-        alt notify.system_toasts activo
-            API->>W: powershell.exe -File toast.ps1 (título y cuerpo)
-        end
-    else fuera de ventana o ya avisado
-        API-->>T: sin novedades, no persiste
+    U->>APP: escribe lo que funcionó / lo que suelta / la intención / el diario
+    U->>APP: elige un ánimo (Msg.ResetMood)
+    U->>APP: "Guardar reset" (Msg.ResetSave)
+    APP->>DOM: reset_save(month = rst_month, worked, letting_go, intention, mood, diary)
+    alt ya existía un Reset del mes
+        DOM->>DOM: reemplaza los seis campos
+    else no existía
+        DOM->>DOM: agrega el ResetEntry
     end
-    FE->>API: GET /api/state (cada 20 s)
-    API-->>FE: AppData con la notificación nueva
-    FE->>FE: deliverNew muestra aviso en el navegador y actualiza la campanita
-    FE->>API: POST /api/notifications/read al tocar el aviso
-    FE->>FE: navega a #/reset (route de la notificación)
+    APP->>DB: save_data() con write_atomic
+    APP->>U: re-render (los campos quedan como se guardaron)
 ```
 
-- La condición exacta del aviso está en `domain.blood:check_due` (443-451): `now_min >= 1080`, `is_last_day_of_month(today)` y `!already_sent(d, "reset:${mk}")`, con `mk = month_key_of(today)` (`domain.blood:362-364`).
-- El texto del cuerpo usa `month_name_of(mk)` (`domain.blood:month_name_of`, 366-372): `"Cerrá <mes> con tu Reset: qué funcionó, qué soltás y tu intención."` (`domain.blood:448`).
-- `tick()` llama a `pumpum.domain.check_due` (`main.blood:442`) y solo persiste cuando devolvió notificaciones nuevas (`main.blood:tick`, 443-444); los toasts de Windows se disparan solo si `notify.system_toasts` está activo (`main.blood:tick`, 445-450).
-- El envío del toast es best-effort: si PowerShell falla, se escribe en `stderr` y el tick continúa (`main.blood:show_windows_toast`, 339-360; `eprintln` en 355).
-- El polling del frontend corre cada 20 s (`web/assets/js/app.js:608`), muestra las notificaciones nuevas con `deliverNew` (`web/assets/js/app.js:39-52`) y al tocar una notificación marca leída y navega a la ruta (`web/assets/js/app.js:302-309`).
-- El test `el reset mensual avisa el último día a partir de las 18:00` cubre la ventana horaria, el dedupe y el bisiesto (`main_tests.blood`, 187-211).
+- El botón "Guardar reset" está en el encabezado de la pantalla; no hay mensaje de confirmación tras guardar.
+- Por HTTP: `POST /api/reset/save` con `{"month","worked","letting_go","intention","mood","diary"}`; ver [la API HTTP](../../api/http-api.md).
+
+## Aviso de cierre de mes
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant APP as GoalsApp.exe / goals.exe (cada 15 s)
+    participant DOM as domain.blood check_due
+    participant DB as data/goals.json
+    participant WIN as Toast nativo (opcional)
+
+    APP->>DOM: check_due(data, today, hm)
+    alt reset_enabled, último día del mes y hora >= 18:00
+        DOM->>DOM: clave reset:<YYYY-MM> en sent (si no estaba)
+        DOM-->>APP: notificación kind=reset
+        APP->>DB: persistir
+        APP->>WIN: show_windows_toast si system_toasts
+    else no corresponde
+        DOM-->>APP: nada
+    end
+```
+
+- La clave `reset:<YYYY-MM>` evita repetir el aviso dentro del mismo mes aunque se limpie la bandeja (`notification_clear` no toca `sent`).
+
+## Open questions
+
+- ¿Debe la app confirmar el guardado con un mensaje visible? `TBD (owner: TBD)`
+- ¿Debe poder editarse el Reset de un mes anterior? `TBD (owner: TBD)`

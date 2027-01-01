@@ -1,83 +1,78 @@
 ---
-title: Money — finanzas
+title: Money
 owner: TBD
 sources:
   - domain.blood
   - main.blood
-  - web/assets/js/views.js
-  - web/assets/js/store.js
-  - web/assets/js/util.js
-  - web/assets/js/app.js
+  - app/main.blood
+  - main_tests.blood
 verified: 74c49c4
 status: current
 ---
 
 # Money
 
-Registro mensual de ingresos y gastos con resumen de ahorro y una meta de ahorro única. La pantalla muestra los totales del mes en curso, los movimientos del mes, el desglose de gastos por categoría y el progreso hacia la meta (`web/assets/js/views.js:moneyView`, 423-490).
+Pantalla `Screen.Money` de la app (`app/main.blood:draw_money`): ingresos, gastos y ahorro del mes en curso, movimientos recientes con borrado, desglose por categoría y meta de ahorro editable. Los movimientos viven en `AppData.transactions` y la meta en `AppData.savings`; los totales son derivados de `pumpum.domain`.
 
-Casos de uso:
+Casos de uso (uno por línea):
 
-- Ver ingresos, gastos y ahorro del mes en curso (`web/assets/js/views.js:438-454`).
-- Registrar un movimiento (ingreso o gasto) con fecha, categoría y monto (`web/assets/js/app.js:openTxModal`, 230-246).
-- Eliminar un movimiento (`web/assets/js/app.js:actions['tx-delete']`, 416).
-- Definir nombre y objetivo de la meta de ahorro (`web/assets/js/app.js:openSavingsModal`, 248-256).
+- Ver ingresos, gastos y ahorro del mes (`month_income`, `month_expense`, `month_savings`).
+- Registrar un movimiento con título, categoría, tipo (Ingreso / Gasto) y monto (`Msg.MnyAdd` → `transaction_add`).
+- Borrar un movimiento (`Msg.MnyDel` → `transaction_delete`).
+- Ver "Por categoría" con barras (`month_expense_categories`) y editar la meta de ahorro (`Msg.SavSave` → `savings_set`).
 
 ## Components (C4 level 3)
 
 ```mermaid
 flowchart TB
-    subgraph web["SPA web (web/assets/js)"]
-        view["moneyView<br/>totales, movimientos, categorías, meta"]
-        store["store.moneySummary / expenseByCategory / monthTransactions"]
-        fmt["util.money<br/>$ con Intl es-AR"]
-        modalTx["openTxModal + forms['tx-add']"]
-        modalGoal["openSavingsModal + forms['savings-set']"]
-        del["actions['tx-delete']"]
+    subgraph app["App nativa (app/main.blood)"]
+        view["draw_money<br/>stat cards + Movimientos + Por categoría + Meta de ahorro + form Movimiento"]
+        rows["tx_row (monto, tono, borrar) · category_row (barra y %) · tone_bar"]
+        msgs["Msg: MnyFormToggle, MnyTitle, MnyCat, MnyFlow, MnyAmount, MnyAdd, MnyDel, SavFormToggle, SavName, SavTarget, SavSave"]
     end
-    subgraph srv["Dominio y servidor Blood (domain.blood + main.blood)"]
-        r1["POST /api/money/add"]
-        r2["POST /api/money/delete"]
-        r3["POST /api/money/goal"]
-        m1["domain.transaction_add"]
-        m2["domain.transaction_delete"]
-        m3["domain.savings_set"]
+    subgraph dom["Dominio Blood (domain.blood)"]
+        der["money_month · transactions_in_month · month_income · month_expense · month_savings · month_expense_categories · money_ar"]
+        mut["transaction_add · transaction_delete · savings_set"]
     end
-    store_[(AppData.transactions / AppData.savings<br/>data/goals.json)]
-    view --> store --> store_
-    view --> fmt
-    modalTx -->|"POST /api/money/add"| r1 --> m1 --> store_
-    del -->|"POST /api/money/delete"| r2 --> m2 --> store_
-    modalGoal -->|"POST /api/money/goal"| r3 --> m3 --> store_
+    subgraph api["API JSON (main.blood)"]
+        routes["POST /api/money/{add,delete,goal}"]
+    end
+    store[("data/goals.json<br/>AppData.transactions, savings")]
+    view --> rows
+    msgs --> mut --> store
+    msgs --> der --> store
+    routes --> mut
 ```
 
 | Component | Responsibility | Code |
 |---|---|---|
-| `moneyView` | Renderiza tarjetas de Ingresos/Gastos/Ahorro, lista de movimientos, "Por categoría" y "Meta de ahorro" | `web/assets/js/views.js:moneyView` (423-490) |
-| `store.monthTransactions` | Filtra `transactions` por prefijo `YYYY-MM` y ordena por fecha e `id` descendentes | `web/assets/js/store.js:monthTransactions` (119-121) |
-| `store.moneySummary` | Suma `income` y `expense` del mes y calcula `saved = income - expense` | `web/assets/js/store.js:moneySummary` (123-128) |
-| `store.expenseByCategory` | Agrupa los gastos del mes por categoría y calcula `pct = monto / máximo` | `web/assets/js/store.js:expenseByCategory` (130-135) |
-| `util.money` | Formatea montos como `$ ` + `Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 })` redondeando con `Math.round` | `web/assets/js/util.js:money` (48-49) |
-| `openTxModal` + `forms['tx-add']` | Modal de movimiento y envío a `POST /api/money/add` | `web/assets/js/app.js` (230-246, 465) |
-| `openSavingsModal` + `forms['savings-set']` | Modal de meta y envío a `POST /api/money/goal` | `web/assets/js/app.js` (248-256, 466) |
-| `actions['tx-new']`, `['tx-delete']`, `['savings-edit']` | Abren modales y borran movimientos por `id` | `web/assets/js/app.js` (415-417) |
-| `transaction_add` / `transaction_delete` / `savings_set` | Alta con `id = next_id`, baja por `id`, reemplazo del objeto `savings` | `domain.blood` (607-619) |
-| `App.Goals` routes `/api/money/*` | Gate de PIN, decodifican `TransactionAdd` / `IdPayload` / `SavingsPayload`, llaman a la mutación del dominio y persisten | `main.blood` (469-471; rutas en `handle`, 569-580) |
+| `draw_money` | Encabezado "Money" con el mes, stat cards de Ingresos/Gastos/Ahorro, lista de movimientos, "Por categoría" y card "Meta de ahorro" con su barra | `app/main.blood:draw_money` |
+| `tx_row` | Fila de movimiento: título, categoría, monto con `money_ar` y botón de borrar (`Msg.MnyDel`) | `app/main.blood:tx_row` |
+| `category_row` / `tone_bar` | Fila por categoría con total y barra proporcional al gasto total | `app/main.blood:category_row`, `tone_bar`, `cat_tone_name` |
+| `Msg.MnyAdd` | Valida título no vacío y monto > 0 (`parse_amount`), completa categoría por defecto (`Ingreso` / `Otros`) y llama `transaction_add` con la fecha de hoy (o el día 1 si el mes visible no es el actual) | `app/main.blood:on`, `domain.blood:transaction_add` |
+| `Msg.MnyDel(id)` | Borra el movimiento con `transaction_delete` | `app/main.blood:on`, `domain.blood:transaction_delete` |
+| `Msg.SavSave` | Guarda nombre y objetivo con `savings_set` (`parse_amount` para el objetivo) | `app/main.blood:on`, `domain.blood:savings_set` |
+| `App.Goals` rutas `/api/money/*` | Gate de PIN, decodifica `TransactionAdd`/`IdPayload`/`SavingsPayload` y persiste | `main.blood:App.Goals.routes`, `handle`; ver [API HTTP](../../api/http-api.md) |
 
 ## Depends on / used by
 
-- El dominio compartido `pumpum.domain` (`domain.blood:1-6`) concentra `Transaction`, `SavingsGoal`, `transaction_add`, `transaction_delete` y `savings_set`; lo usan el servidor HTTP (`main.blood`), los tests y la app nativa (`app/main.blood:10`).
-- Usa `AppData.transactions`, `AppData.savings` y `AppData.next_id` (`domain.blood:AppData`, 138-154; `domain.blood:Transaction`, 63-70; `domain.blood:SavingsGoal`, 110-113).
-- No participa de puntos, logros, recordatorios ni notificaciones (`web/assets/js/store.js:points`, 71-79; `domain.blood:check_due`, 389-457).
-- Sin dependencias externas ni llamadas de red más allá de `/api/*`.
-- Contrato de las rutas en [la API HTTP](../../api/http-api.md#dinero); convenciones de escritura de la API en [../api/http-api.md](../../api/http-api.md).
+- `AppData.transactions` (`domain.blood:Transaction`) y `AppData.savings` (`domain.blood:SavingsGoal`) en `data/goals.json`.
+- No emite notificaciones ni participa de puntos/logros; no lo usan otras pantallas.
+
+## Findings
+
+- **`flow` separa ingresos de gastos**: `month_income` suma `flow == "income"` y `month_expense` suma `flow == "expense"`, ambos en valor absoluto (`abs_amount`). Un `flow` distinto (por API) no suma en ninguno de los dos.
+- **Los montos son enteros**: `parse_amount` deja sólo dígitos; no hay decimales ni moneda persistida (`money_ar` formatea en `es-AR` con `$ `).
+- **La fecha del movimiento la decide la app**: hoy si el mes visible es el actual, o el día 1 de ese mes si se mira otro mes.
+- **El ahorro del mes no se persiste**: es `month_income − month_expense` y puede ser negativo; la barra de la meta usa ese valor contra `savings.target`.
+- **Borrar es inmediato**: `Msg.MnyDel` no pide confirmación.
 
 ## See also
 
-[Data](data.md) · [Flows](flows.md) · [API HTTP](../../api/http-api.md)
+[Datos](data.md) · [Flujos](flows.md) · [API HTTP](../../api/http-api.md)
 
 ## Open questions
 
-- Moneda de los montos: el código no guarda moneda y formatea con `es-AR` sobre enteros (`web/assets/js/util.js:48-49`); el símbolo `$` es fijo. Confirmar moneda esperada: `TBD (owner: TBD)`.
-- Precisión/redondeo: hoy son enteros (`i64`) redondeados en el frontend; si se requiere precisión decimal o centavos: `TBD (owner: TBD)`.
-- ¿Socket de validación de `flow` en el servidor (`income`/`expense`)? Ver [la API HTTP](../../api/http-api.md#open-questions): `TBD (owner: TBD)`.
+- ¿Debe soportarse moneda o decimales en los montos? `TBD (owner: TBD)`
+- ¿Debe validarse `flow` en el dominio? `TBD (owner: TBD)`
+- ¿Debe pedirse confirmación al borrar un movimiento? `TBD (owner: TBD)`

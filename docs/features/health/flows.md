@@ -1,58 +1,59 @@
 ---
-title: Health — flows
+title: Health — flujos
 owner: TBD
 sources:
   - domain.blood
   - main.blood
-  - web/assets/js/views.js
-  - web/assets/js/store.js
-  - web/assets/js/app.js
+  - app/main.blood
 verified: 74c49c4
 status: current
 ---
 
 # Flows
 
-## Guardar el registro de hoy
+## Abrir Health
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor U as Usuario
-    participant FE as SPA (healthView + app.js)
-    participant ST as store.js
-    participant API as App.Goals.handle
+    participant APP as GoalsApp.exe (main → draw_health)
+    participant DOM as domain.blood
     participant DB as data/goals.json
 
-    U->>FE: completa sueño, peso, ánimo y nota y pulsa Guardar registro
-    FE->>ST: healthToday() para recuperar el agua ya guardada
-    FE->>FE: parsea sleep y weight con coma o punto, invalido cae a 0
-    FE->>API: POST /api/health/save {date hoy, water, sleep, mood, weight, note}
-    alt PIN activo y header incorrecto
-        API-->>FE: 401 {"error":"pin"}
-        FE->>U: limpia goals.pin y muestra pantalla de PIN
-    else JSON que no decodifica como HealthSave
-        API-->>FE: 400 {"error":"json inválido"}
-        FE->>U: toast de error
-    else cuerpo válido
-        API->>API: with_mutex -> pumpum.domain.health_save (upsert por date)
-        API->>DB: persist_encoded (write_atomic del AppData completo)
-        alt no se pudo escribir
-            API-->>FE: 500 {"error":"no se pudo guardar"}
-            FE->>U: toast de error
-        else persistió
-            API-->>FE: 200 AppData
-            FE->>FE: reemplaza state.data y re-renderiza métricas y gráfico
-            FE->>U: toast "Registro guardado"
-        end
-    end
+    U->>APP: abre Health (sidebar → Msg.Nav(.Health))
+    APP->>DB: load_data() (al abrir la app)
+    APP->>DOM: health_for(data, today) → precarga water, sleep, weight, mood y nota
+    APP->>DOM: week_sleeps, week_sleep_avg, week_mood, weight_latest, weight_month_delta
+    DOM-->>APP: valores derivados
+    APP->>U: stat cards + vasos + gráfico de sueño + Registro de hoy
 ```
 
-- El formulario es `data-form="health-save"` (`web/assets/js/views.js:536`) y su handler está en `web/assets/js/app.js:468-472`.
-- `toNum` reemplaza la coma por punto y devuelve `0` si el valor no es número (`web/assets/js/app.js:470`); el backend no valida rangos (`domain.blood:HealthSave`, 188).
-- La ruta está en `main.blood:472` y su handler en `main.blood:581-584`; el gate de PIN está en `main.blood:497-506` y el `400` en `main.blood:326-331`; el `500` lo produce `saved_response` (`main.blood:391-398`) cuando falla `persist_encoded` (`main.blood:307-316`).
-- `doMutate` ignora envíos nuevos mientras hay un guardado en curso (`web/assets/js/app.js:136`) y ante `401` vuelve a la pantalla de PIN (`web/assets/js/app.js:149`).
-- El payload y la respuesta están en [la API HTTP](../../api/http-api.md#salud-health).
+- Al abrir, el formulario se precarga con el registro de hoy (`health_for`) y `he_saved_hm` con `local_hm_or_now()`.
+- Si no hay registro de hoy, la tarjeta muestra "Todavía no guardaste tu registro de hoy".
+
+## Guardar el registro del día
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Usuario
+    participant APP as GoalsApp.exe (draw_health → on)
+    participant DOM as domain.blood health_save
+    participant DB as data/goals.json
+
+    U->>APP: edita sueño, peso, ánimo y nota (Msg.HealthSleep, HealthWeight, HealthMood, HealthNote)
+    U->>APP: "Guardar nota" (Msg.HealthSave)
+    APP->>APP: parse_dec(sleep), parse_dec(weight)
+    APP->>DOM: health_save(date = s.today, water, sleep, mood, weight, note)
+    DOM-->>APP: AppData con el HealthDay reemplazado o agregado
+    APP->>DB: save_data() con write_atomic
+    APP->>APP: he_saved_hm = local_hm_or_now()
+    APP->>U: re-render + "Guardado hoy a las HH:MM"
+```
+
+- `Msg.HealthMood` alterna el chip: tocar el ánimo activo lo deja en `""`.
+- Por HTTP: `POST /api/health/save` con `{"date","water","sleep","mood","weight","note"}`; ver [la API HTTP](../../api/http-api.md).
 
 ## Marcar vasos de agua
 
@@ -60,35 +61,21 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     actor U as Usuario
-    participant FE as SPA (healthView + app.js)
-    participant ST as store.js
-    participant API as App.Goals.handle
+    participant APP as GoalsApp.exe (health_cup → on)
+    participant DOM as domain.blood health_save
     participant DB as data/goals.json
 
-    U->>FE: toca el vaso n (1..8)
-    FE->>ST: healthToday()
-    alt hoy no tiene HealthDay
-        ST-->>FE: {date hoy, water 0, sleep 0, mood "", weight 0, note ""}
-    end
-    FE->>FE: water = (h.water === n) ? n - 1 : n
-    FE->>API: POST /api/health/save {date hoy, water, sleep, mood, weight, note actuales}
-    alt PIN o JSON inválidos
-        API-->>FE: 401 / 400
-        FE->>U: pantalla de PIN o toast de error
-    else cuerpo válido
-        API->>API: pumpum.domain.health_save (upsert por date)
-        API->>DB: persist_encoded (write_atomic del AppData completo)
-        alt falla la escritura
-            API-->>FE: 500 {"error":"no se pudo guardar"}
-            FE->>U: toast de error
-        else persistió
-            API-->>FE: 200 AppData
-            FE->>FE: re-renderiza vasos llenos, tarjeta Agua y gráfico
-        end
-    end
+    U->>APP: toca el vaso i (Msg.HealthCup(i))
+    APP->>APP: n = si water == i entonces i-1 si no i
+    APP->>DOM: health_save(date = s.today, water = n, sleep, mood, weight, note actuales)
+    APP->>DB: save_data()
+    APP->>U: re-render de los vasos y del stat card de Agua
 ```
 
-- La lógica del vaso está en `web/assets/js/app.js:418-423`: tocar el vaso ya marcado como último deja `water = n - 1`; el máximo que ofrece la UI es 8 (`web/assets/js/views.js:541`).
-- El guardado de agua es inmediato y sin debounce: cada clic hace un `POST` completo y persiste el `AppData` entero (`domain.blood:health_save`, 621-636; `main.blood:saved_response`, 391-398).
-- Como el payload copia los campos de `healthToday()`, el primer clic del día crea el registro con `sleep: 0`, `mood: ""`, `weight: 0`, `note: ""` si el día aún no existía (`web/assets/js/app.js:420-422`; `web/assets/js/store.js:139`). La tarjeta de Peso muestra `—` mientras `weight` sea 0 (`web/assets/js/views.js:530`) y el ánimo `—` si `mood` está vacío (`web/assets/js/views.js:524`).
-- Mientras un `POST` está en vuelo, `doMutate` descarta clics adicionales (`web/assets/js/app.js:136`), así que los clics rápidos pueden perderse.
+- Cada clic guarda de inmediato: no hace falta pulsar "Guardar nota".
+- El agua se guarda junto con el resto de los campos del formulario tal como estén en ese momento (sueño y peso incluidos).
+
+## Open questions
+
+- ¿Debe el clic en un vaso guardar sólo `water` en vez de todo el registro? `TBD (owner: TBD)`
+- ¿Debe la app avisar si `save_data()` falla? Hoy sólo escribe por stderr. `TBD (owner: TBD)`
