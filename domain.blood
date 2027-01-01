@@ -223,8 +223,8 @@ pub fn data_file() -> str needs { std.sys.Env, std.sys.Process } {
 
 pub fn default_settings() -> Settings {
     Settings {
-        name: "Kanna",
-        word: "Optimista",
+        name: "",
+        word: "",
         year: 2027,
         accent: "summit",
         autostart: false,
@@ -237,7 +237,7 @@ pub fn default_settings() -> Settings {
 /// Estado vacío cuando no hay data/goals.json legible: todos los campos con defaults.
 pub fn empty_data() -> AppData {
     AppData {
-        settings: Settings { name: "Kanna", word: "Optimista", year: 2027, accent: "summit", autostart: false, pin_enabled: false, pin: "", language: "es-LA" },
+        settings: Settings { name: "", word: "", year: 2027, accent: "summit", autostart: false, pin_enabled: false, pin: "", language: "es-LA" },
         goals: [], habits: [], habit_logs: [], events: [], transactions: [], health: [], resets: [], vision: [], focus: [],
         savings: SavingsGoal { name: "", target: 0 },
         notify: NotifySettings { daily_enabled: false, daily_time: "09:00", events_enabled: false, events_lead: 0, reset_enabled: false, achievements_enabled: false, system_toasts: false },
@@ -245,8 +245,8 @@ pub fn empty_data() -> AppData {
     }
 }
 
-pub fn default_data() -> AppData {
-    // Starter content for a fresh install (dates around the end of December 2026).
+pub fn seed_data() -> AppData {
+    // Sample fixture for tests/demos only; a fresh install starts from empty_data().
     AppData {
         settings: default_settings(),
         goals: [

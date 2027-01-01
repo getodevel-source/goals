@@ -2,7 +2,7 @@ namespace pumpum
 
 test "los hábitos se crean, se marcan y se desmarcan" {
     provide { std.sys.Clock.Fixed } {
-        let d = pumpum.domain.default_data()
+        let d = pumpum.domain.seed_data()
         let before = d.habits.len()
         pumpum.domain.habit_add(mut d, pumpum.domain.HabitAdd { title: "Test hábito", category: "Salud", color: "info" })
         assert d.habits.len() == before + 1
@@ -36,7 +36,7 @@ test "los hábitos se crean, se marcan y se desmarcan" {
 }
 
 test "las metas y sus hitos se actualizan y eliminan" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     let count = d.goals.len()
     pumpum.domain.goal_add(mut d, pumpum.domain.GoalAdd { title: "Meta test", category: "Salud", due: "Anual", note: "nota" })
     assert d.goals.len() == count + 1
@@ -83,7 +83,7 @@ test "las metas y sus hitos se actualizan y eliminan" {
 }
 
 test "la prioridad del día se reemplaza y no se duplica" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     let before = d.focus.len()
     pumpum.domain.focus_set(mut d, pumpum.domain.FocusSet { date: "2027-01-02", text: "Primera" })
     pumpum.domain.focus_set(mut d, pumpum.domain.FocusSet { date: "2027-01-02", text: "Segunda" })
@@ -101,7 +101,7 @@ test "la prioridad del día se reemplaza y no se duplica" {
 }
 
 test "los registros de salud y reset se hacen upsert por fecha y mes" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     let health_before = d.health.len()
     pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2026-12-30", water: 4, sleep: 7.0, mood: "Tranquila", weight: 60.5, note: "uno" })
     pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2026-12-30", water: 6, sleep: 7.5, mood: "Con energía", weight: 60.4, note: "dos" })
@@ -123,9 +123,9 @@ test "los registros de salud y reset se hacen upsert por fecha y mes" {
 }
 
 test "el JSON de ida y vuelta conserva todo el estado" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     let encoded = std.json.encode(d)
-    let back = std.json.decode<pumpum.domain.AppData>(encoded) ?? pumpum.domain.default_data()
+    let back = std.json.decode<pumpum.domain.AppData>(encoded) ?? pumpum.domain.seed_data()
     assert back.habits.len() == d.habits.len()
     assert back.goals.len() == d.goals.len()
     assert back.vision.len() == d.vision.len()
@@ -137,7 +137,7 @@ test "el JSON de ida y vuelta conserva todo el estado" {
 }
 
 test "los recordatorios se disparan una sola vez y respetan la configuración" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     // limpiar lo que vino en la semilla para aislar
     d.sent.clear()
     d.notifications.clear()
@@ -161,7 +161,7 @@ test "los recordatorios se disparan una sola vez y respetan la configuración" {
 }
 
 test "los eventos avisan dentro de la anticipación configurada" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     d.sent.clear()
     d.notifications.clear()
     d.events.clear()
@@ -185,7 +185,7 @@ test "los eventos avisan dentro de la anticipación configurada" {
 }
 
 test "el reset mensual avisa el último día a partir de las 18:00" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     d.sent.clear()
     d.notifications.clear()
     d.events.clear()

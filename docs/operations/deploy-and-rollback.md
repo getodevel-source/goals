@@ -88,7 +88,7 @@ No existe un rollback automático en el código. Lo que sí existe:
 - **Reinstalación manual desde el zip anterior**: descargar `Goals-<ver-anterior>-windows-x86_64.zip` del release anterior, cerrar la app y la API y descomprimir sobre la carpeta de instalación. Los datos en `data/goals.json` no se tocan.
 - **Volver a ejecutar el actualizador apuntando a la versión anterior**: no está soportado por el código; `install_update_restarting()` siempre consulta `releases/latest` y sólo ofrece instalar si `latest != APP_VERSION`. No hay endpoint para fijar una versión.
 - **Respaldo de datos**: la app exporta el `AppData` completo a `data/goals.export.json` (`domain.blood:export_backup`) y lo reimporta con `import_backup`; por HTTP, `GET /api/export` y `POST /api/import`. Es respaldo de datos, no de binarios.
-- **Si el `data/goals.json` quedó incompatible** tras un cambio de esquema, el arranque de la API lo renombra a `data/goals.old.json` y usa la semilla (`main.blood:load_data`); recuperar el contenido requiere editar/importar el JSON viejo a mano.
+- **Si el `data/goals.json` quedó incompatible** tras un cambio de esquema, la API y la app lo renombran a `data/goals.old.json` y arrancan con `empty_data()` (`main.blood:load_data`, `app/main.blood:load_data`); recuperar el contenido requiere editar/importar el JSON viejo a mano.
 
 ## Open questions
 

@@ -420,7 +420,7 @@ test "agregar y borrar eventos conserva next_id y el resto del AppData" {
     assert d.events[0].id == 201
     // borrar no reutiliza ni retrocede el contador de IDs
     assert d.next_id == 601
-    assert d.settings.name == "Kanna"
+    assert d.settings.name == ""
     assert d.notify.daily_time == "09:00"
 }
 
@@ -663,7 +663,7 @@ test "los derivados de Health salen de los registros reales" {
     assert d.health.len() == 5u64
     assert pumpum.domain.health_for(d, "2026-12-31").water == 3u64
     // el resto del AppData sigue intacto
-    assert d.settings.name == "Kanna"
+    assert d.settings.name == ""
     assert d.transactions.len() == 0u64
 }
 
@@ -778,7 +778,7 @@ test "toast: el script inline de PowerShell escapa comillas simples y no depende
 }
 
 test "notificaciones: leer una, leer todas, ordenar por id y limpiar la bandeja" {
-    let d = pumpum.domain.default_data()
+    let d = pumpum.domain.seed_data()
     assert d.notifications.len() == 2u64
     assert pumpum.domain.unread_count(d) == 2u64
 

@@ -22,6 +22,11 @@ priv fn load_data() -> pumpum.domain.AppData needs { std.sys.Fs, std.sys.Env, st
     match (try std.json.decode<pumpum.domain.AppData>(text)) {
         .Ok(d) => d,
         .Err(_) => {
+            let backup = "${pumpum.domain.data_home()}/data/goals.old.json"
+            let _ = match (try std.sys.Fs.rename(path, backup)) {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
             let _ = std.sys.Stdio.eprintln("goals_app: no se pudo leer data/goals.json; se usa estado vacío")
             pumpum.domain.empty_data()
         },
@@ -813,10 +818,11 @@ priv fn sidebar(s: Model, mut v: ui.View<Msg>) {
             label(mut v, "saved-text", "Todo guardado", t, 12.0, ui.FACE_MEDIUM, p.ink3)
         }
         v.spacer("foot-gap2", .Hug, .Fixed { pt: 4.0 })
+        let me_name = if s.data.settings.name.is_empty() { "Tu perfil" } else { s.data.settings.name.clone() }
         v.row("me", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets { left: 10.0, top: 2.0, right: 8.0, bottom: 2.0 } }) { mut v =>
-            poraui.avatar(mut v, "me-av", s.data.settings.name, t, poraui.Avatar { size: 36.0, color: .Accent })
+            poraui.avatar(mut v, "me-av", me_name.clone(), t, poraui.Avatar { size: 36.0, color: .Accent })
             v.col("me-col", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-                label(mut v, "me-name", s.data.settings.name, t, 13.5, ui.FACE_SEMIBOLD, p.ink)
+                label(mut v, "me-name", me_name, t, 13.5, ui.FACE_SEMIBOLD, p.ink)
                 label(mut v, "me-sub", "Nivel ${level} · ${points} puntos", t, 11.5, ui.FACE_REGULAR, p.ink3)
             }
         }
@@ -836,10 +842,18 @@ priv fn header_hoy(s: Model, mut v: ui.View<Msg>) {
         v.col("greet", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
             label(mut v, "kicker", pumpum.domain.eyebrow(s.today), t, 10.5, ui.FACE_SEMIBOLD, p.accent_deep)
             v.row("greet-line", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Baseline }) { mut v =>
-                display(mut v, "hello", "Buenas tardes, ", t, 36.0, 46.0, p.ink)
-                display_italic(mut v, "name", s.data.settings.name, t, 36.0, 46.0, p.accent_deep)
+                if s.data.settings.name.is_empty() {
+                    display(mut v, "hello", "Buenas tardes", t, 36.0, 46.0, p.ink)
+                } else {
+                    display(mut v, "hello", "Buenas tardes, ", t, 36.0, 46.0, p.ink)
+                    display_italic(mut v, "name", s.data.settings.name, t, 36.0, 46.0, p.accent_deep)
+                }
             }
-            label(mut v, "sub", "Tu palabra para ${s.data.settings.year} es ${s.data.settings.word} — te faltan ${remaining} marcas para cerrar el año.", t, 13.0, ui.FACE_REGULAR, p.ink2)
+            if s.data.settings.word.is_empty() {
+                label(mut v, "sub", "Configurá tu nombre y tu palabra del año en Configuración.", t, 13.0, ui.FACE_REGULAR, p.ink2)
+            } else {
+                label(mut v, "sub", "Tu palabra para ${s.data.settings.year} es ${s.data.settings.word} — te faltan ${remaining} marcas para cerrar el año.", t, 13.0, ui.FACE_REGULAR, p.ink2)
+            }
         }
         v.row("head-r", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
             dot_chip(mut v, "c-streak", "${streak} días de racha", p.gold, p.gold_soft, p.gold_strong, p, t)
@@ -986,12 +1000,13 @@ priv fn draw_hoy(s: Model, mut v: ui.View<Msg>) {
     let habit_ratio: f32 = if total == 0 { 0.0 } else { done.to_f32() / total.to_f32() }
     let remaining = ms_total - ms_done
 
+    let word_val = if s.data.settings.word.is_empty() { "—" } else { s.data.settings.word.clone() }
     // fila de stats (4 tarjetas glass)
     v.row("stats", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
         stat_card(mut v, "stat-path", p, t, "Camino del mes", "${pct_i}%", "${remaining} marcas restantes", p.accent, .Target, p.accent, p.accent_soft)
         stat_card(mut v, "stat-habits", p, t, "Hábitos de hoy", "${done} de ${total}", if done == total && total > 0 { "¡Día completo!" } else { "En progreso" }, p.emerald, .CircleCheck, p.emerald, p.emerald_soft)
         stat_card(mut v, "stat-goals", p, t, "Metas activas", "${s.data.goals.len()}", "${ms_done} de ${ms_total} hitos", p.accent, .Flag, p.accent, p.accent_soft)
-        stat_card(mut v, "stat-word", p, t, "Palabra del año", s.data.settings.word, "${s.data.settings.year}", p.gold_strong, .Sparkles, p.gold, p.gold_soft)
+        stat_card(mut v, "stat-word", p, t, "Palabra del año", word_val, "${s.data.settings.year}", p.gold_strong, .Sparkles, p.gold, p.gold_soft)
     }
 
     // hero: camino del mes
@@ -2426,7 +2441,7 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
         // columna derecha: acceso desde el celular + datos y respaldo
         v.col("cfg-right", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
             panel(mut v, "cfg-access", p, t, true, 22.0, 2.0, false) { mut v =>
-                cfg_card_head(mut v, "Acceso desde el celular", "Misma app en tu compu y en tu teléfono por Tailscale", t, p)
+                cfg_card_head(mut v, "API por Tailscale", "API JSON para integraciones y clientes (la app nativa corre en esta PC)", t, p)
                 v.spacer("g1", .Hug, .Fixed { pt: 8.0 })
                 cfg_field_label(mut v, "l-addr", "DIRECCIÓN", t, p)
                 v.spacer("g2", .Hug, .Fixed { pt: 4.0 })
@@ -2434,7 +2449,7 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
                 v.spacer("g3", .Hug, .Fixed { pt: 8.0 })
                 v.row("addr-btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     poraui.button(mut v, "cfg-copy", "Copiar link", t, poraui.Button { variant: .Primary, size: .Md, min_height: 40.0, icon: .Some(.Copy) }, .CfgCopyLink)
-                    poraui.button(mut v, "cfg-open", "Abrir", t, poraui.Button { variant: .Outline, size: .Md, min_height: 40.0 }, .CfgOpenLink)
+                    poraui.button(mut v, "cfg-open", "Probar API", t, poraui.Button { variant: .Outline, size: .Md, min_height: 40.0 }, .CfgOpenLink)
                 }
                 v.spacer("g4", .Hug, .Fixed { pt: 6.0 })
                 poraui.separator(mut v, "sep-ts", .Horizontal, t)
@@ -2447,7 +2462,7 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
                     dot_chip(mut v, "ts-chip", "Conectado", p.emerald_bright, p.emerald_soft, p.emerald, p, t)
                 }
                 v.spacer("g6", .Hug, .Fixed { pt: 10.0 })
-                label(mut v, "hint", "Consejo: agregá esta URL a la pantalla de inicio de tu celular.", t, 11.5, ui.FACE_REGULAR, p.ink3)
+                label(mut v, "hint", "Consejo: usá esta URL con curl o un cliente de la API; el servidor no sirve la UI.", t, 11.5, ui.FACE_REGULAR, p.ink3)
             }
             panel(mut v, "cfg-data", p, t, true, 22.0, 2.0, false) { mut v =>
                 cfg_card_head(mut v, "Datos y respaldo", "Tus datos viven solo en esta compu. Exportalos cuando quieras.", t, p)
@@ -2669,7 +2684,7 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             if pumpum.domain.focus_priority(s.data, s.today) is .None {
                 let text = match pumpum.domain.pending_task_text(s.data) {
                     .Some(t) => t,
-                    .None => "Terminar la presentación del proyecto",
+                    .None => "Mi prioridad de hoy",
                 }
                 let day = s.today
                 pumpum.domain.focus_add(mut s.data, pumpum.domain.FocusAdd { date: day.clone(), text: text.clone(), priority: true })
@@ -2940,7 +2955,7 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             s.cfg_msg = if ok { "Link copiado al portapapeles" } else { "No se pudo copiar el link" }
         }
         .CfgOpenLink => {
-            let url = pumpum.domain.public_url()
+            let url = "${pumpum.domain.public_url()}/api/health"
             let cmd = std.sys.Command {
                 program: "powershell.exe",
                 args: ["-NoProfile", "-WindowStyle", "Hidden", "-Command", "Start-Process '${url}'"],
@@ -2955,7 +2970,7 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
                 .Ok(_) => true,
                 .Err(_) => false,
             }
-            s.cfg_msg = if ok { "Link abierto en el navegador" } else { "No se pudo abrir el link" }
+            s.cfg_msg = if ok { "API abierta en el navegador (/api/health)" } else { "No se pudo abrir el link" }
         }
         .CfgUpdateCheck => {
             let info = pumpum.domain.check_update()
@@ -3114,8 +3129,8 @@ pub fn main() -> u8 {
         let cal_month = pumpum.domain.month_of(today)
         let cal_sel = today.clone()
         let rst_month = pumpum.domain.month_of(today)
-        let data = load_data()
         let headless = headless_render()
+        let data = if headless && !(std.sys.Fs.exists(pumpum.domain.data_file()) ?? false) { pumpum.domain.seed_data() } else { load_data() }
         // recordatorios al cargar: check_due + persistencia + toast si hay novedades
         if !headless {
             let (due_today, due_hm) = pumpum.domain.local_today_hm()

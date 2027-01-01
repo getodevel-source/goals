@@ -58,7 +58,7 @@ erDiagram
 - La API HTTP (`main.blood`) no calcula ni guarda puntos, nivel, racha ni camino del mes: la app los deriva con `pumpum.domain`. El texto "+10 puntos" de la notificación de hito (`domain.blood:milestone_toggle`) describe el mismo peso que aplica `user_points`.
 - Los derivados son únicos y viven en `domain.blood`: los consumen la app (`app/main.blood:header_hoy`, `draw_hoy`) y los tests (`main_tests.blood`, `app/app_tests.blood`).
 - `focus_set` busca todas las tareas con `date == p.date && priority` y reemplaza `text` y `done = false`; si no hay ninguna crea una nueva con `priority: true` (`domain.blood:683-698`). El test verifica que dos llamadas seguidas para la misma fecha dejan una sola prioridad y conservan el último texto (`main_tests.blood`, 85-101).
-- Los datos de la semilla de foco son del 2026-12-30 (`domain.blood:default_data`, 319-323); al abrir otro día la tarjeta de tareas aparece vacía hasta crear tareas con la fecha local actual.
+- El fixture `seed_data()` (sólo tests/demos) trae tareas de foco del 2026-12-30 (`domain.blood:seed_data`, 319-323); un arranque nuevo con `empty_data()` no tiene tareas y al abrir otro día la tarjeta aparece vacía hasta crear tareas con la fecha local actual.
 
 ## Retention
 
