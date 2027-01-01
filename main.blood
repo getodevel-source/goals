@@ -331,61 +331,11 @@ priv fn decode_body<T: std.Json>(req: http.Request) -> Result<T, str> {
 }
 
 // ---------------- notificaciones del sistema ----------------
-priv fn toast_script_path() -> str needs { std.sys.Env, std.sys.Process } {
-    "${pumpum.domain.data_home()}/scripts/toast.ps1"
-}
-
-/// Dispara una notificación nativa de Windows (toast). Corre PowerShell con timeout corto.
-priv fn show_windows_toast(title: str, body: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    let cmd = std.sys.Command {
-        program: "powershell.exe",
-        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", toast_script_path(), "-Title", title.clone(), "-Body", body.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 15_000_000_000,
-        raw_win_args: .None,
-    }
-    let sent = try {
-        std.sys.Process.run(cmd)?
-        true
-    } catch {
-        _ => {
-            let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
-            false
-        }
-    }
-    if sent { }
-}
+// El toast nativo de Windows vive en pumpum.domain.show_windows_toast (PowerShell inline,
+// sin scripts/toast.ps1 en disco).
 
 // ---------------- autostart (Windows Startup folder) ----------------
-priv fn startup_vbs_path() -> str needs { std.sys.Env } {
-    let appdata = std.sys.Env.var("APPDATA") ?? "C:/Users/juans/AppData/Roaming"
-    "${appdata}/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs"
-}
-
-priv fn exe_path() -> str needs { std.sys.Env, std.sys.Process } {
-    std.sys.Env.var("GOALS_EXE") ?? "${pumpum.domain.exe_dir()}/goals.exe"
-}
-
-priv fn set_autostart(enabled: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let path = startup_vbs_path()
-    if enabled {
-        let content = "Set sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"\"\"${exe_path()}\"\"\", 0, False\r\n"
-        match (try std.sys.Fs.write_atomic(path, std.bytes.of_str(content))) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
-    } else {
-        let exists = std.sys.Fs.exists(path) ?? false
-        if !exists { return true }
-        match (try std.sys.Fs.rename(path, "${path}.off")) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
-    }
-}
+// Lo resuelve pumpum.domain.autostart_apply (única implementación, compartida con la app).
 
 // ---------------- state helpers ----------------
 priv fn saved_response(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -445,7 +395,7 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
             let toasts = std.sync.Shared.with_mutex(state, { d => d.notify.system_toasts })
             if toasts {
                 for n in fresh {
-                    show_windows_toast(n.title, n.body)
+                    let _ = pumpum.domain.show_windows_toast(n.title, n.body)
                 }
             }
         }
@@ -619,7 +569,7 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
             },
             ROUTE_AUTOSTART => match (decode_body<AutostartPayload>(req)) {
                 .Ok(p) => {
-                    let ok = set_autostart(p.enabled)
+                    let ok = pumpum.domain.autostart_apply(p.enabled)
                     if !ok { return err_json(500, "no se pudo cambiar el inicio automático") }
                     let _ = std.sync.Shared.with_mutex(state, { mut d => d.settings.autostart = p.enabled })
                     saved_response(state)
@@ -661,7 +611,7 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
                         d.notify.system_toasts
                     } })
                     let resp = saved_response(state)
-                    if toast { show_windows_toast(title, body) }
+                    if toast { let _ = pumpum.domain.show_windows_toast(title, body) }
                     resp
                 }
                 .Err(m) => err_json(400, m),

@@ -755,3 +755,59 @@ test "respaldo: exportar escribe data/goals.export.json y respaldar/importar hac
         }
     }
 }
+
+test "toast: el script inline de PowerShell escapa comillas simples y no depende de scripts/toast.ps1" {
+    // el literal de PowerShell entre comillas simples duplica cada apóstrofe
+    assert pumpum.domain.ps_single_quote("O'Brien") == "O''Brien"
+    assert pumpum.domain.ps_single_quote("sin comillas") == "sin comillas"
+
+    let script = pumpum.domain.toast_script("O'Brien", "Listo: 'hecho' & <ya>")
+    // mismas piezas WinRT que el viejo scripts/toast.ps1
+    assert script.contains("Windows.UI.Notifications.ToastNotificationManager")
+    assert script.contains("Windows.Data.Xml.Dom.XmlDocument")
+    assert script.contains("CreateToastNotifier('Goals')")
+    assert script.contains("template=''ToastGeneric''")
+    assert script.contains("audio silent=''true''")
+    assert script.contains("SecurityElement]::Escape")
+    // sin comillas dobles que PowerShell reinterpretaría en -Command
+    assert !script.contains("\"")
+    // título y cuerpo escapados para PowerShell
+    assert script.contains("'O''Brien'")
+    assert script.contains("'Listo: ''hecho'' & <ya>'")
+    assert !script.contains("toast.ps1")
+}
+
+test "notificaciones: leer una, leer todas, ordenar por id y limpiar la bandeja" {
+    let d = pumpum.domain.default_data()
+    assert d.notifications.len() == 2u64
+    assert pumpum.domain.unread_count(d) == 2u64
+
+    // ordenadas de la más nueva a la más vieja
+    let list = pumpum.domain.notifications_newest(d)
+    assert list.len() == 2u64
+    assert list[0].id == 702u64
+    assert list[1].id == 701u64
+
+    // leer una sola marca solo esa
+    pumpum.domain.notification_read(mut d, 701u64)
+    assert d.notifications[0].read
+    assert !d.notifications[1].read
+    assert pumpum.domain.unread_count(d) == 1u64
+
+    // id 0 marca todas
+    pumpum.domain.notification_read(mut d, 0u64)
+    assert pumpum.domain.unread_count(d) == 0u64
+
+    // limpiar deja la bandeja vacía sin tocar el resto del AppData
+    let habits_before = d.habits.len()
+    pumpum.domain.notification_clear(mut d)
+    assert d.notifications.len() == 0u64
+    assert pumpum.domain.unread_count(d) == 0u64
+    assert d.habits.len() == habits_before
+
+    // etiqueta de hora: hoy, ayer, fecha corta y vacío
+    assert pumpum.domain.notif_time_label("2027-01-01 09:00", "2027-01-01") == "Hoy · 09:00"
+    assert pumpum.domain.notif_time_label("2026-12-31 21:30", "2027-01-01") == "Ayer · 21:30"
+    assert pumpum.domain.notif_time_label("2026-12-30 09:00", "2027-01-01") == "30 dic · 09:00"
+    assert pumpum.domain.notif_time_label("", "2027-01-01") == "Reciente"
+}

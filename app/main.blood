@@ -321,7 +321,7 @@ priv fn tile_tone(theme: u64) -> TileTone {
 
 // ---------------- pantallas ----------------
 @derive(Copy, Eq, Show)
-enum Screen { Hoy, Calendario, Metas, Habitos, Reset, Vision, Money, Health, Config }
+enum Screen { Hoy, Calendario, Metas, Habitos, Reset, Vision, Money, Health, Config, Notifs }
 
 @derive(Copy, Eq)
 enum HabMode { Hoy, Semana }
@@ -394,6 +394,16 @@ enum Msg {
     CfgImport
     CfgCopyLink
     CfgOpenLink
+    NotifRead(u64)
+    NotifReadAll
+    NotifClear
+    NotifTest
+    NotifyDaily
+    NotifyEvents
+    NotifyReset
+    NotifyAch
+    NotifyToasts
+    ReminderTick
     Noop
 }
 
@@ -444,6 +454,7 @@ struct Model {
     cfg_msg: str = "",
     public_url: str = "",
     he_saved_hm: str = "",
+    headless: bool = false,
 }
 
 // ---------------- helpers UI ----------------
@@ -513,7 +524,7 @@ priv fn dot_chip<M>(mut v: ui.View<M>, key: str, text: str, tone: poraui.core.Rg
     v.describe(ui.READ_ONLY, text)
 }
 
-priv fn icon_button(mut v: ui.View<Msg>, key: str, text: str, icon: poraui.theme.IconName, p: Pal, theme_toggle: bool) {
+priv fn icon_button(mut v: ui.View<Msg>, key: str, text: str, icon: poraui.theme.IconName, p: Pal, move action: Msg) {
     let st = ui.Style {
         bg: .Some(poraui.ink(p.glass_strong)),
         hover_bg: .Some(poraui.ink(p.glass)),
@@ -525,9 +536,8 @@ priv fn icon_button(mut v: ui.View<Msg>, key: str, text: str, icon: poraui.theme
         shadow_dy: 6.0,
         shadow_alpha: 0.08,
     }
-    let action: Msg = if theme_toggle { .ToggleTheme } else { .Noop }
     v.row(key, ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 38.0 }, align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
-        v.on_click(action)
+        v.on_click(move action)
         poraui.pora_icon(mut v, "icon", icon, 18.0, p.ink2, "")
     }
     v.describe(ui.READ_ONLY, text)
@@ -829,8 +839,8 @@ priv fn header_hoy(s: Model, mut v: ui.View<Msg>) {
             dot_chip(mut v, "c-streak", "${streak} días de racha", p.gold, p.gold_soft, p.gold_strong, p, t)
             dot_chip(mut v, "c-points", "${points} puntos", p.accent, p.accent_soft, p.accent_deep, p, t)
             dot_chip(mut v, "c-level", "Nivel ${level}", p.emerald, p.emerald_soft, p.emerald, p, t)
-            icon_button(mut v, "bell", "Notificaciones", .Bell, p, false)
-            icon_button(mut v, "theme", if t.is_dark() { "Tema claro" } else { "Tema oscuro" }, if t.is_dark() { .Sun } else { .Moon }, p, true)
+            icon_button(mut v, "bell", "Notificaciones", .Bell, p, .Nav(.Notifs))
+            icon_button(mut v, "theme", if t.is_dark() { "Tema claro" } else { "Tema oscuro" }, if t.is_dark() { .Sun } else { .Moon }, p, .ToggleTheme)
         }
     }
 }
@@ -917,6 +927,19 @@ priv fn header(s: Model, mut v: ui.View<Msg>) {
             dot_chip(mut v, "cfg-version", "v${pumpum.domain.APP_VERSION}", p.accent, p.accent_soft, p.accent_deep, p, s.theme)
             // La búsqueda e instalación real de actualizaciones llega en T8: control visible pero pendiente.
             poraui.button(mut v, "cfg-update", "Buscar actualización (T8)", s.theme, poraui.Button { variant: .Outline, size: .Sm, min_height: 34.0, disabled: true, icon: .Some(.CloudDownload) }, .Noop)
+        },
+        .Notifs => header_screen(mut v, s, "TU BANDEJA", "Notificaciones", "Recordatorios, logros y avisos del sistema") { mut v =>
+            let p = pal_acc(s.theme.is_dark(), s.data.settings.accent)
+            let unread = pumpum.domain.unread_count(s.data)
+            let total = s.data.notifications.len()
+            if unread > 0u64 {
+                dot_chip(mut v, "notif-unread", "${unread} sin leer", p.accent, p.accent_soft, p.accent_deep, p, s.theme)
+            } else {
+                dot_chip(mut v, "notif-unread", "Todo al día", p.emerald_bright, p.emerald_soft, p.emerald, p, s.theme)
+            }
+            poraui.button(mut v, "notif-readall", "Marcar leídas", s.theme, poraui.Button { variant: .Outline, size: .Sm, min_height: 34.0, disabled: unread == 0u64, icon: .Some(.CheckCheck) }, .NotifReadAll)
+            poraui.button(mut v, "notif-clear", "Limpiar", s.theme, poraui.Button { variant: .Outline, size: .Sm, min_height: 34.0, disabled: total == 0u64, icon: .Some(.Trash2) }, .NotifClear)
+            poraui.button(mut v, "notif-test", "Probar notificación", s.theme, poraui.Button { variant: .Primary, size: .Md, min_height: 38.0, icon: .Some(.Bell) }, .NotifTest)
         },
         _ => header_hoy(s, mut v),
     }
@@ -2413,6 +2436,123 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn notif_kind_tone(kind: str, p: Pal) -> Tone {
+    if kind == "event" {
+        tone_of("gold", p)
+    } else if kind == "reset" {
+        tone_of("rose", p)
+    } else if kind == "achievement" {
+        tone_of("emerald", p)
+    } else if kind == "daily" {
+        Tone { color: p.accent, soft: p.accent_soft, strong: p.accent_deep }
+    } else {
+        Tone { color: p.info, soft: p.info_soft, strong: p.info_strong }
+    }
+}
+
+priv fn notif_kind_icon(kind: str) -> poraui.theme.IconName {
+    if kind == "event" {
+        .CalendarDays
+    } else if kind == "reset" {
+        .RotateCcw
+    } else if kind == "achievement" {
+        .Sparkles
+    } else if kind == "daily" {
+        .Sun
+    } else {
+        .Bell
+    }
+}
+
+/// Fila de la bandeja: ícono por tipo, título, cuerpo, hora relativa y estado sin leer.
+/// Tocar la fila la marca como leída (notification_read).
+priv fn notif_row(mut v: ui.View<Msg>, ix: u64, n: pumpum.domain.Notification, today: str, p: Pal, t: poraui.theme.Theme) {
+    let tone = notif_kind_tone(n.kind, p)
+    let icon = notif_kind_icon(n.kind)
+    let st = ui.Style {
+        bg: .Some(poraui.ink(if n.read { p.glass_soft } else { p.glass_strong })),
+        hover_bg: .Some(poraui.ink(p.glass_strong)),
+        pressed_bg: .Some(poraui.ink(p.glass_soft)),
+        radius: 18.0,
+        border_w: 1.0,
+        border: .Some(poraui.ink(if n.read { p.glass_border } else { p.accent_soft })),
+    }
+    v.row_ix(ix, ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 12.0, pad: ui.Insets.all(12.0), style: v.style(st) }) { mut v =>
+        let go: Msg = .NotifRead(n.id)
+        v.on_click(go)
+        v.col("ico", ui.Box {
+            w: .Fixed { pt: 38.0 },
+            h: .Fixed { pt: 38.0 },
+            align: .Center,
+            justify: .Center,
+            style: v.style(ui.Style { bg: .Some(poraui.ink(tone.soft)), corners: .Circle }),
+        }) { mut v =>
+            poraui.pora_icon(mut v, "glyph", icon, 18.0, tone.strong, "")
+        }
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.row("title-row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                label(mut v, "title", n.title, t, 13.5, if n.read { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD }, p.ink)
+                if !n.read {
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(poraui.ink(p.accent)), corners: .Circle }) })
+                    v.decorative()
+                }
+                v.spacer("sp", .Fill, .Hug)
+                label(mut v, "time", pumpum.domain.notif_time_label(n.at, today), t, 11.5, ui.FACE_MEDIUM, p.ink4)
+            }
+            label(mut v, "text", n.body, t, 12.5, ui.FACE_REGULAR, p.ink2)
+            if !n.read {
+                label(mut v, "state", "Sin leer · tocá para marcar leída", t, 11.0, ui.FACE_MEDIUM, p.accent_deep)
+            }
+        }
+    }
+    v.describe(ui.READ_ONLY, n.title)
+}
+
+priv fn draw_notifs(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let p = pal_acc(t.is_dark(), s.data.settings.accent)
+    let list = pumpum.domain.notifications_newest(s.data)
+    let unread = pumpum.domain.unread_count(s.data)
+    let cols: [ui.GridTrack; 2] = [ui.GridTrack.fr(1.6), ui.GridTrack.fr(1.0)]
+    v.grid("notifs-grid", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }, cols) { mut v =>
+        // bandeja: avisos reales de data.notifications, del más nuevo al más viejo
+        panel(mut v, "notif-list", p, t, true, 22.0, 4.0, true) { mut v =>
+            cfg_card_head(mut v, "Bandeja de avisos", "${list.len()} avisos · ${unread} sin leer", t, p)
+            v.spacer("gap", .Hug, .Fixed { pt: 6.0 })
+            if list.len() == 0u64 {
+                v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+                    poraui.pora_icon(mut v, "empty-ico", .Inbox, 34.0, p.ink4, "")
+                    label(mut v, "empty-t", "No tenés notificaciones", t, 15.0, ui.FACE_SEMIBOLD, p.ink2)
+                    label(mut v, "empty-s", "Cuando llegue un recordatorio o un logro, aparece acá.", t, 12.5, ui.FACE_REGULAR, p.ink3)
+                }
+            } else {
+                v.scroll("notif-scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    for i in 0..list.len() {
+                        let n = list[i]
+                        notif_row(mut v, i, n, s.today, p, t)
+                    }
+                }
+            }
+        }
+        // recordatorios: espejo editable de NotifySettings que usa check_due
+        panel(mut v, "notif-rem", p, t, true, 22.0, 2.0, false) { mut v =>
+            cfg_card_head(mut v, "Recordatorios", "Qué avisos genera Goals por su cuenta", t, p)
+            v.spacer("g1", .Hug, .Fixed { pt: 8.0 })
+            cfg_switch_row(mut v, "row-daily", "Recordatorio diario", "Cada día a las ${s.data.notify.daily_time}", s.data.notify.daily_enabled, p, t, .NotifyDaily)
+            poraui.separator(mut v, "sep1", .Horizontal, t)
+            cfg_switch_row(mut v, "row-events", "Eventos del calendario", "Avisar ${s.data.notify.events_lead} min antes de cada evento", s.data.notify.events_enabled, p, t, .NotifyEvents)
+            poraui.separator(mut v, "sep2", .Horizontal, t)
+            cfg_switch_row(mut v, "row-reset", "Cierre de mes", "El último día del mes a partir de las 18:00", s.data.notify.reset_enabled, p, t, .NotifyReset)
+            poraui.separator(mut v, "sep3", .Horizontal, t)
+            cfg_switch_row(mut v, "row-ach", "Logros", "Al completar hábitos e hitos", s.data.notify.achievements_enabled, p, t, .NotifyAch)
+            poraui.separator(mut v, "sep4", .Horizontal, t)
+            cfg_switch_row(mut v, "row-toasts", "Notificaciones de Windows", "Toasts nativos del sistema (WinRT)", s.data.notify.system_toasts, p, t, .NotifyToasts)
+            v.spacer("g2", .Hug, .Fixed { pt: 8.0 })
+            label(mut v, "hint", "Goals revisa los recordatorios cada 15 segundos y guarda todo en tu bandeja.", t, 11.5, ui.FACE_REGULAR, p.ink3)
+        }
+    }
+}
+
 priv fn screen_name(sc: Screen) -> str {
     match sc {
         .Hoy => "Hoy",
@@ -2424,6 +2564,7 @@ priv fn screen_name(sc: Screen) -> str {
         .Money => "Money",
         .Health => "Health",
         .Config => "Configuración",
+        .Notifs => "Notificaciones",
     }
 }
 
@@ -2453,6 +2594,7 @@ priv fn draw(s: Model, mut v: ui.View<Msg>) {
                     .Money => draw_money(s, mut v),
                     .Health => draw_health(s, mut v),
                     .Config => draw_config(s, mut v),
+                    .Notifs => draw_notifs(s, mut v),
                 }
             }
         }
@@ -2773,6 +2915,56 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             }
             s.cfg_msg = if ok { "Link abierto en el navegador" } else { "No se pudo abrir el link" }
         }
+        .NotifRead(id) => {
+            pumpum.domain.notification_read(mut s.data, id)
+            let _ = save_data(s.data)
+        }
+        .NotifReadAll => {
+            pumpum.domain.notification_read(mut s.data, 0u64)
+            let _ = save_data(s.data)
+        }
+        .NotifClear => {
+            pumpum.domain.notification_clear(mut s.data)
+            let _ = save_data(s.data)
+        }
+        .NotifTest => {
+            let (today, hm) = pumpum.domain.local_today_hm()
+            let at = if today.len() >= 10u64 { "${today} ${hm}" } else { "ahora" }
+            let title = "Notificación de prueba"
+            let body = "Las notificaciones de Goals están funcionando."
+            let _ = pumpum.domain.push_notification(mut s.data, pumpum.domain.Notification { id: 0u64, kind: "test", title: title.clone(), body: body.clone(), at: at, route: "hoy", read: false })
+            let _ = save_data(s.data)
+            let _ = pumpum.domain.show_windows_toast(title, body)
+        }
+        .NotifyDaily => {
+            s.data.notify.daily_enabled = !s.data.notify.daily_enabled
+            let _ = save_data(s.data)
+        }
+        .NotifyEvents => {
+            s.data.notify.events_enabled = !s.data.notify.events_enabled
+            let _ = save_data(s.data)
+        }
+        .NotifyReset => {
+            s.data.notify.reset_enabled = !s.data.notify.reset_enabled
+            let _ = save_data(s.data)
+        }
+        .NotifyAch => {
+            s.data.notify.achievements_enabled = !s.data.notify.achievements_enabled
+            let _ = save_data(s.data)
+        }
+        .NotifyToasts => {
+            s.data.notify.system_toasts = !s.data.notify.system_toasts
+            let _ = save_data(s.data)
+        }
+        .ReminderTick => {
+            if !s.headless {
+                let (today, hm) = pumpum.domain.local_today_hm()
+                if today.len() >= 10u64 && hm.len() >= 5u64 {
+                    if today != s.today { s.today = today.clone() }
+                    let _ = run_reminders(mut s.data, today, hm)
+                }
+            }
+        }
         .Noop => {}
         .ToggleTheme => {
             let dark = s.theme.is_dark()
@@ -2783,13 +2975,42 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
     let _ = cmds
 }
 
+// ---------------- recordatorios (check_due) ----------------
+/// true cuando el proceso corre en render headless (`--headless-render`): no ejecuta
+/// recordatorios ni persiste para no mutar los datos reales durante las capturas.
+priv fn headless_render() -> bool needs { std.sys.Env } {
+    for a in std.os.args() {
+        if a == "--headless-render" { return true }
+    }
+    false
+}
+
+/// Corre check_due con la hora local dada: persiste si agrega notificaciones y dispara
+/// los toasts nativos de las nuevas si system_toasts está activo. Devuelve cuántas agregó.
+priv fn run_reminders(mut data: pumpum.domain.AppData, today: str, hm: str) -> u64 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    if today.len() < 10u64 || hm.len() < 5u64 { return 0u64 }
+    let fresh = pumpum.domain.check_due(mut data, today, hm)
+    if fresh.len() == 0u64 { return 0u64 }
+    let _ = save_data(data)
+    if data.notify.system_toasts {
+        for n in fresh {
+            let _ = pumpum.domain.show_windows_toast(n.title, n.body)
+        }
+    }
+    fresh.len()
+}
+
 // ---------------- runner (fuentes registradas + ventana 1440×988) ----------------
-priv fn app_shell(_s: Model, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+priv fn app_shell(s: Model, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "Goals — PoraUI (Blood nativo)", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.Size { w: 1440.0, h: 988.0 } },
         theme: .Light,
         capacity: 2048u64,
     })
+    // tick de recordatorios cada 15 s (igual que el Ticker del servidor); en render headless no corre
+    if !s.headless {
+        sh.every("reminders", std.time.seconds(15), .ReminderTick)
+    }
 }
 
 priv fn app_draw(_id: ui.app.Main, s: Model, mut v: ui.View<Msg>) {
@@ -2813,6 +3034,12 @@ pub fn main() -> u8 {
         let cal_sel = today.clone()
         let rst_month = pumpum.domain.month_of(today)
         let data = load_data()
+        let headless = headless_render()
+        // recordatorios al cargar: check_due + persistencia + toast si hay novedades
+        if !headless {
+            let (due_today, due_hm) = pumpum.domain.local_today_hm()
+            let _ = run_reminders(mut data, due_today, due_hm)
+        }
         let r0 = pumpum.domain.reset_for(data, rst_month)
         // registro de salud de hoy: precarga el formulario de Health con lo guardado
         let h0 = pumpum.domain.health_for(data, today)
@@ -2826,7 +3053,7 @@ pub fn main() -> u8 {
         let cfg_pin0 = data.settings.pin.clone()
         let public_url0 = pumpum.domain.public_url()
         let sc = std.sys.Env.var("GOALS_PORA_SCREEN") ?? ""
-        let screen: Screen = if sc == "metas" { .Metas } else if sc == "calendario" { .Calendario } else if sc == "habitos" { .Habitos } else if sc == "reset" { .Reset } else if sc == "vision" { .Vision } else if sc == "money" { .Money } else if sc == "health" { .Health } else if sc == "config" { .Config } else { .Hoy }
+        let screen: Screen = if sc == "metas" { .Metas } else if sc == "calendario" { .Calendario } else if sc == "habitos" { .Habitos } else if sc == "reset" { .Reset } else if sc == "vision" { .Vision } else if sc == "money" { .Money } else if sc == "health" { .Health } else if sc == "config" { .Config } else if sc == "notifs" { .Notifs } else { .Hoy }
         let dark = std.sys.Env.var("GOALS_PORA_DARK") is .Some
         let model = Model {
             data,
@@ -2875,6 +3102,7 @@ pub fn main() -> u8 {
             cfg_msg: "",
             public_url: public_url0,
             he_saved_hm: now_hm,
+            headless: headless,
         }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()

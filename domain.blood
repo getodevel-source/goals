@@ -1574,3 +1574,83 @@ pub fn autostart_apply(enabled: bool) -> bool needs { std.sys.Env, std.sys.Fs, s
         }
     }
 }
+
+// ---------------- bandeja de notificaciones (helpers puros) ----------------
+/// Cantidad de notificaciones sin leer en la bandeja.
+pub fn unread_count(d: AppData) -> u64 {
+    let n: u64 = 0u64
+    for x in d.notifications {
+        if !x.read { n += 1u64 }
+    }
+    n
+}
+
+/// Notificaciones de la más nueva a la más vieja (id descendente) para la bandeja.
+pub fn notifications_newest(d: AppData) -> Vec<Notification> {
+    let out: Vec<Notification> = []
+    for n in d.notifications { out.push(n.clone()) }
+    out.sort_by { a, b =>
+        if a.id > b.id { .Less } else if a.id < b.id { .Greater } else { .Equal }
+    }
+    out
+}
+
+/// Etiqueta legible de `at` ("YYYY-MM-DD HH:MM") relativa a `today`: "Hoy · 09:00",
+/// "Ayer · 21:30", "30 dic · 09:00"; vacío o inválido → "Reciente".
+pub fn notif_time_label(at: str, today: str) -> str {
+    let s = at.trim()
+    if s.len() < 10u64 {
+        return if s.is_empty() { "Reciente" } else { s.clone() }
+    }
+    let date = s[0..10].clone()
+    let time = if s.len() >= 16u64 {
+        let hm = s[11..16].clone()
+        " · ${hm}"
+    } else {
+        ""
+    }
+    if date == today { return "Hoy${time}" }
+    if today.len() >= 10u64 && day_of(date) == day_of(today) - 1i64 { return "Ayer${time}" }
+    "${short_date(date)}${time}"
+}
+
+// ---------------- toasts nativos de Windows (WinRT por PowerShell inline) ----------------
+/// Escapa un texto para un literal de PowerShell entre comillas simples ('...' → '''...').
+pub fn ps_single_quote(s: str) -> str {
+    s.replace("'", "''")
+}
+
+/// Script PowerShell inline que muestra un toast WinRT nativo (mismo UX que el viejo
+/// scripts/toast.ps1, pero sin archivo en disco). Título y cuerpo van como literales escapados.
+pub fn toast_script(title: str, body: str) -> str {
+    let t = ps_single_quote(title)
+    let b = ps_single_quote(body)
+    // Sin comillas dobles en el script: el XML usa atributos entre comillas simples (escapadas
+    // como '' dentro del literal PowerShell) para que `powershell.exe -Command` no las reinterprete.
+    "try { [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; $$esc = { param($$s) [System.Security.SecurityElement]::Escape([string]$$s) }; $$xml = '<toast><visual><binding template=''ToastGeneric''><text>' + (& $$esc '${t}') + '</text><text>' + (& $$esc '${b}') + '</text></binding></visual><audio silent=''true''/></toast>'; $$doc = New-Object Windows.Data.Xml.Dom.XmlDocument; $$doc.LoadXml($$xml); $$toast = [Windows.UI.Notifications.ToastNotification]::new($$doc); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Goals').Show($$toast) } catch { exit 1 }"
+}
+
+/// Dispara un toast nativo de Windows con PowerShell inline (`-Command`), sin archivo .ps1.
+/// Devuelve true si el proceso terminó ok; en fallo imprime por stderr y devuelve false.
+pub fn show_windows_toast(title: str, body: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", toast_script(title, body)],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 15_000_000_000,
+        raw_win_args: .None,
+    }
+    let sent = try {
+        std.sys.Process.run(cmd)?
+        true
+    } catch {
+        _ => {
+            let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
+            false
+        }
+    }
+    sent
+}
