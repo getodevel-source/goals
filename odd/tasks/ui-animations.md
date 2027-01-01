@@ -173,8 +173,8 @@ Prioridad: **P0** = pedido explícito + alto impacto percibido; **P1** = alto va
 
 ## Tasks propuestas
 
-- T1 | S2,S4 | Shell: sidebar activo deslizante + hover/press + page transition + header crossfade | P0
-- T2 | S2 | Números animados (helper + stat cards Hoy/Money/Health, chips, ring, `%` de metas, rachas, mini stats, sidebar) | P0
+- T1 | S2,S4 | Shell: sidebar activo deslizante + hover/press + page transition + header crossfade | P0 | **done** — indicador canvas con `v.spring("nav-y", ...)` (SETTLE) + `nav-vis` (fade en Notifs), pill hover con `transition: .Curve(motion.SWIFT.enter)`, página y header con `fade_enter`/`fade_exit` + `enter_dy` + `motion.GLIDE.enter`; `Model.nav_last` recuerda el último ítem.
+- T2 | S2 | Números animados (helper + stat cards Hoy/Money/Health, chips, ring, `%` de metas, rachas, mini stats, sidebar) | P0 | **done** — helpers `anim_u64/anim_i64/anim_f64` con `v.spring(..., motion.SETTLE)`; aplicados en Hoy (stats, hero, ring, hábitos, header chips, sidebar), Metas (`%`), Hábitos (contador y rachas), Reset (mini stats), Money (stats, tx count, ahorro, categorías), Health (agua/sueño/peso/caption) y Notificaciones (contadores). En el primer render cada spring arranca en el valor final; anima al cambiar el dato.
 - T3 | S2 | Progreso y charts: `tone_bar` spring, `habit_cell` pop, vasos Health, barras de sueño, `animate: true` en `bar_chart` de Hoy | P0/P1
 - T4 | S2 | Formularios inline + listas: reveals, entradas/salidas y stagger en Metas, Calendario, Hábitos, Visión, Money, Notifs | P1
 - T5 | S2 | Selección y feedback: mood rows, swatches, celdas de calendario, `cfg_msg`, guardados, estado de actualización | P1
@@ -184,3 +184,4 @@ Prioridad: **P0** = pedido explícito + alto impacto percibido; **P1** = alto va
 
 - L1: pedido del usuario (verbatim): "okay busquemos huecos o contradicicones en el codigo/documentacion . no deberia arrancar de 0 ? . me gusta la ui , pero esto debe ser un piso , ahora hay que detallar y evolucionar lo que ya tenemos y no un paso menos importante es meter aniamciones en muchos mas sitios , en todos donde quepan , sidebar cambio entre paginas , cuando cambian los numeros y muchas mas animaciones , auditemos en las paginas cuales debemos integrar para cada funcion".
 - L2 (auditoría): inventario de primitivas y estado actual relevado sobre `app/main.blood` (0 usos de `v.spring`/`animate: true`/`fade_enter` en la app; `bar_chart` con `animate: false`; PoraUI ya anima botones/checkbox/switch/progress/tabs/charts). Matriz por pantalla agregada arriba.
+- L3 (T1+T2 evidence): `package.blood` gana `Dep { name: "motion", source: .Blood }`; `app/main.blood` suma `anim_u64/anim_i64/anim_f64`, `rr_fill` (canvas), `screen_key/nav_index`, `Model.nav_last`, indicador deslizante del sidebar en canvas y wrappers `header-<screen>`/`page-<screen>` con `fade_enter`/`fade_exit`/`enter_dy`. Verificado: `blood check` ok, `blood lint` 0 findings, `blood test` 24/24, builds ok, renders headless de hoy/metas/money/notifs/habitos con indicador en el ítem correcto (oculto en Notificaciones) y números en su valor final.
