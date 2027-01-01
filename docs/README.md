@@ -1,6 +1,6 @@
 # Goals — documentación
 
-Goals es un planner personal de escritorio para Windows escrito en Blood: un servidor HTTP local con API JSON (`main.blood`, namespace `pumpum`) que sirve el frontend web estático de `web/`, un dominio compartido (`domain.blood`, namespace `pumpum.domain`), un lanzador de escritorio (`desktop/goals_launcher.blood`) y una app nativa Blood con PoraUI en `app/` (`pumpum.app`). Los datos viven solo en `data/goals.json`, bajo `GOALS_HOME` o la carpeta del ejecutable (`domain.blood:data_home`, `domain.blood:data_file`).
+Goals es un planner personal de escritorio para Windows escrito 100% en Blood: una app nativa con PoraUI sobre `pkg/ui` (`app/main.blood`, namespace `pumpum.app`), un servidor local de API JSON (`main.blood`, namespace `pumpum`), un dominio compartido (`domain.blood`, namespace `pumpum.domain`), un lanzador de escritorio (`desktop/goals_launcher.blood`, `pumpum.launcher`) y una herramienta de release (`tools/release.blood`, `pumpum.release`). Los datos viven solo en `data/goals.json`, bajo `GOALS_HOME` o la carpeta del ejecutable (`domain.blood:data_home`, `domain.blood:data_file`).
 
 ## Empezá por acá
 
@@ -18,36 +18,35 @@ $env:Path = "$env:LOCALAPPDATA\Programs\LLVM\bin;$env:LOCALAPPDATA\Programs\Bloo
 
 blood check
 blood lint
-blood test
+$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test
 blood build pumpum.main -o .\goals.exe
+blood build pumpum.app.main -o .\GoalsApp.exe
 blood build pumpum.launcher.main -o .\GoalsDesktop.exe
-
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1   # oculto + health check
-powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
+blood build pumpum.release.main -o .\release.exe
 ```
 
-- App local: <http://127.0.0.1:8787> (`main.blood:PORT`). Por Tailscale: <https://geto-1.taile47ce8.ts.net:8444> (`main.blood:PUBLIC_URL`).
-- Datos: `data/goals.json` (`domain.blood:data_file`); logs de arranque en `data/goals.err.log` (`scripts/start.ps1`).
-- Lanzador sin abrir navegador: `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe`.
-- App nativa: `app/main.blood` (entry `pumpum.app.main`; dependencias `ui`, `ui.app` y `poraui.*` en `package.blood`).
-- Publicar una release: [Deploy y rollback](operations/deploy-and-rollback.md), con `scripts/build-release.ps1`.
+- API local: <http://127.0.0.1:8787> (`main.blood:PORT`). Por Tailscale: <https://geto-1.taile47ce8.ts.net:8444> (`main.blood:PUBLIC_URL`).
+- Datos: `data/goals.json` (`domain.blood:data_file`); logs de la API en `data/goals.err.log`.
+- App nativa: `app/main.blood` (entry `pumpum.app.main`; dependencias `ui`, `ui.app` y `poraui.*` en `package.blood`); renders headless en `app/screenshots/`.
+- Lanzador en seco (imprime el plan sin lanzar procesos): `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe`.
+- Publicar una release: [Deploy y rollback](operations/deploy-and-rollback.md), con `release.exe` (`tools/release.blood`).
 
 ## Features
 
 | Feature | Qué hace | Documentos |
 |---|---|---|
-| [Hoy](features/today/README.md) | Pantalla de inicio (`#/hoy`, ruta por defecto del router): saludo, fecha, palabra del año, racha / puntos / nivel, camino del mes, prioridad y tareas del día, alta rápida y hábitos de hoy (`web/assets/js/views.js:todayView`, `app/main.blood:draw_hoy`). | [datos](features/today/data.md) · [estados](features/today/states.md) · [flujos](features/today/flows.md) |
-| [Metas](features/goals/README.md) | Metas con hitos anidados, progreso derivado, próximo paso y filtros por categoría (`web/assets/js/views.js:goalsView`). | [datos](features/goals/data.md) · [estados](features/goals/states.md) · [flujos](features/goals/flows.md) |
-| [Hábitos](features/habits/README.md) | Matriz semanal de hábitos con rachas y tarjetas de 7 días en móvil (`web/assets/js/views.js:habitsView`); marcado diario con logs. | [datos](features/habits/data.md) · [estados](features/habits/states.md) · [flujos](features/habits/flows.md) |
-| [Calendario](features/calendar/README.md) | Grilla mensual de eventos por color, detalle del día y próximos eventos (`web/assets/js/views.js:calendarView`). | [datos](features/calendar/data.md) · [flujos](features/calendar/flows.md) |
-| [Reset](features/reset/README.md) | Cierre de mes por `YYYY-MM`: lo que funcionó, lo que se suelta, intención, ánimo y diario (`web/assets/js/views.js:resetView`). | [datos](features/reset/data.md) · [estados](features/reset/states.md) · [flujos](features/reset/flows.md) |
-| [Vision board](features/vision/README.md) | Piezas con título, etiqueta y tema visual para el año (`web/assets/js/views.js:visionView`). | [datos](features/vision/data.md) · [flujos](features/vision/flows.md) |
-| [Money](features/money/README.md) | Ingresos, gastos y ahorro del mes en curso, desglose por categoría y meta de ahorro única (`web/assets/js/views.js:moneyView`). | [datos](features/money/data.md) · [flujos](features/money/flows.md) |
-| [Health](features/health/README.md) | Registro diario de agua, sueño, ánimo, peso y nota, con gráfico de sueño de 7 días (`web/assets/js/views.js:healthView`). | [datos](features/health/data.md) · [flujos](features/health/flows.md) |
-| [Notificaciones](features/notifications/README.md) | Bandeja con campanita, recordatorios del Ticker (diario, eventos, cierre de mes), logros y toasts nativos de Windows (`domain.blood:check_due`, `main.blood:App.Goals.tick`). | [datos](features/notifications/data.md) · [estados](features/notifications/states.md) · [flujos](features/notifications/flows.md) |
-| [Configuración](features/settings/README.md) | Perfil, palabra del año, color de acento, vista auto/escritorio/móvil, PIN, inicio automático con Windows, export/import y tarjetas de notificaciones y actualizaciones (`web/assets/js/views.js:configView`). | [datos](features/settings/data.md) · [flujos](features/settings/flows.md) |
-| [Actualizaciones](features/updates/README.md) | Chequeo de la última release e instalación con verificación SHA-256 y reinicio del servidor (`main.blood:check_update`, `main.blood:install_update`). | [datos](features/updates/data.md) · [estados](features/updates/states.md) · [flujos](features/updates/flows.md) |
-| [Lanzador de escritorio](features/launcher/README.md) | `GoalsDesktop.exe`: arranca `goals.exe` si el puerto 8787 no responde y abre Goals en una ventana app de Edge/Chrome con perfil propio (`desktop/goals_launcher.blood`). | [flujos](features/launcher/flows.md) |
+| [Hoy](features/today/README.md) | Pantalla de inicio (pantalla por defecto de la app): saludo, fecha, palabra del año, racha / puntos / nivel, camino del mes, prioridad y tareas del día, alta rápida y hábitos de hoy (`app/main.blood:draw_hoy`). | [datos](features/today/data.md) · [estados](features/today/states.md) · [flujos](features/today/flows.md) |
+| [Metas](features/goals/README.md) | Metas con hitos anidados, progreso derivado, próximo paso y filtros por categoría (`app/main.blood:draw_metas`). | [datos](features/goals/data.md) · [estados](features/goals/states.md) · [flujos](features/goals/flows.md) |
+| [Hábitos](features/habits/README.md) | Matriz semanal de hábitos con rachas y vista Hoy/Semana (`app/main.blood:draw_habitos`); marcado diario con logs. | [datos](features/habits/data.md) · [estados](features/habits/states.md) · [flujos](features/habits/flows.md) |
+| [Calendario](features/calendar/README.md) | Grilla mensual de eventos por color, detalle del día y próximos eventos (`app/main.blood:draw_calendario`). | [datos](features/calendar/data.md) · [flujos](features/calendar/flows.md) |
+| [Reset](features/reset/README.md) | Cierre de mes por `YYYY-MM`: lo que funcionó, lo que se suelta, intención, ánimo y diario (`app/main.blood:draw_reset`). | [datos](features/reset/data.md) · [estados](features/reset/states.md) · [flujos](features/reset/flows.md) |
+| [Vision board](features/vision/README.md) | Piezas con título, etiqueta y tema visual para el año (`app/main.blood:draw_vision`). | [datos](features/vision/data.md) · [flujos](features/vision/flows.md) |
+| [Money](features/money/README.md) | Ingresos, gastos y ahorro del mes en curso, desglose por categoría y meta de ahorro única (`app/main.blood:draw_money`). | [datos](features/money/data.md) · [flujos](features/money/flows.md) |
+| [Health](features/health/README.md) | Registro diario de agua, sueño, ánimo, peso y nota, con gráfico de sueño de 7 días (`app/main.blood:draw_health`). | [datos](features/health/data.md) · [flujos](features/health/flows.md) |
+| [Notificaciones](features/notifications/README.md) | Pantalla de bandeja y recordatorios, más el `Ticker` (diario, eventos, cierre de mes), logros y toasts nativos de Windows (`app/main.blood:draw_notifs`, `domain.blood:check_due`, `main.blood:App.Goals.tick`). | [datos](features/notifications/data.md) · [estados](features/notifications/states.md) · [flujos](features/notifications/flows.md) |
+| [Configuración](features/settings/README.md) | Perfil, palabra del año, color de acento, PIN, tema oscuro, inicio automático con Windows, export/import y tarjetas de notificaciones y actualizaciones (`app/main.blood:draw_config`). | [datos](features/settings/data.md) · [flujos](features/settings/flows.md) |
+| [Actualizaciones](features/updates/README.md) | Chequeo de la última release e instalación con verificación SHA-256 y reinicio del servidor (`domain.blood:check_update`, `domain.blood:install_update_restarting`). | [datos](features/updates/data.md) · [estados](features/updates/states.md) · [flujos](features/updates/flows.md) |
+| [Lanzador de escritorio](features/launcher/README.md) | `GoalsDesktop.exe`: arranca `goals.exe` si el puerto 8787 no responde y abre la app nativa `GoalsApp.exe` (`desktop/goals_launcher.blood`). | [flujos](features/launcher/flows.md) |
 
 ## Arquitectura
 
@@ -62,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
 - [Correr Goals en local](operations/local-setup.md): prerrequisitos, pasos de build y arranque, verificación y problemas comunes.
 - [Configuración](operations/config.md): variables de entorno, constantes de código y ajustes persistidos (`settings` y `notify`).
 - [Deploy y rollback](operations/deploy-and-rollback.md): cómo se publica una release y cómo se aplica la actualización en la máquina del usuario.
-- [Catálogo de errores](operations/errors.md): errores HTTP, del actualizador, de arranque (stderr) y de frontend.
+- [Catálogo de errores](operations/errors.md): errores HTTP, del actualizador y de arranque (stderr).
 
 ## Seguridad
 
