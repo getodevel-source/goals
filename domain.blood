@@ -1146,3 +1146,318 @@ pub fn habit_streak_for(d: AppData, habit_id: u64, today: str) -> u64 {
     }
     n
 }
+
+// ---------------- Money y Health (T5) ----------------
+
+/// Nombre del mes en MAYÚSCULAS ("DICIEMBRE") para el kicker de Money.
+pub fn month_name_upper(mk: str) -> str {
+    let m0 = if mk.len() >= 7u64 { parse_u(mk, 5u64, 2u64) } else { 1u64 }
+    let m = if m0 < 1u64 { 1u64 } else if m0 > 12u64 { 12u64 } else { m0 }
+    let names: [str; 12] = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
+    names[m - 1u64].clone()
+}
+
+/// Mes cuyas finanzas muestra Money: el mes de `today` si tiene movimientos,
+/// si no el mes del movimiento más reciente, y si no hay ninguno el mes de `today`.
+pub fn money_month(d: AppData, today: str) -> str {
+    let cur = month_of(today)
+    let has_cur = false
+    let latest = cur.clone()
+    let latest_day = -1i64
+    for t in d.transactions {
+        if month_of(t.date) == cur { has_cur = true }
+        let day = day_of(t.date)
+        if day > latest_day {
+            latest_day = day
+            latest = month_of(t.date)
+        }
+    }
+    if has_cur { cur } else { latest }
+}
+
+/// Monto en valor absoluto (los gastos pueden venir cargados en negativo).
+pub fn abs_amount(amount: i64) -> i64 {
+    if amount < 0i64 { -amount } else { amount }
+}
+
+/// Movimientos de un mes ("YYYY-MM") en orden cronológico (fecha y luego id).
+pub fn transactions_in_month(d: AppData, mk: str) -> Vec<Transaction> {
+    let pool: Vec<Transaction> = []
+    for t in d.transactions {
+        if month_of(t.date) == mk { pool.push(t.clone()) }
+    }
+    let out: Vec<Transaction> = []
+    let last_key: i64 = -1i64
+    let guard: u64 = 0u64
+    while out.len() < pool.len() && guard < 512u64 {
+        guard += 1u64
+        let best_i: u64 = 0u64
+        let best_key: i64 = 0i64
+        let found = false
+        let i: u64 = 0u64
+        for t in pool {
+            let key = day_of(t.date) * 1000000i64 + (t.id % 1000000u64).to_i64()
+            if key > last_key && (!found || key < best_key) {
+                best_key = key
+                best_i = i
+                found = true
+            }
+            i += 1u64
+        }
+        if !found { break }
+        out.push(pool[best_i].clone())
+        last_key = best_key
+    }
+    out
+}
+
+/// Ingresos del mes (suma de montos en valor absoluto).
+pub fn month_income(d: AppData, mk: str) -> i64 {
+    let total: i64 = 0i64
+    for t in d.transactions {
+        if month_of(t.date) == mk && t.flow == "income" { total += abs_amount(t.amount) }
+    }
+    total
+}
+
+/// Gastos del mes (suma de montos en valor absoluto).
+pub fn month_expense(d: AppData, mk: str) -> i64 {
+    let total: i64 = 0i64
+    for t in d.transactions {
+        if month_of(t.date) == mk && t.flow == "expense" { total += abs_amount(t.amount) }
+    }
+    total
+}
+
+/// Ahorro del mes = ingresos − gastos.
+pub fn month_savings(d: AppData, mk: str) -> i64 {
+    month_income(d, mk) - month_expense(d, mk)
+}
+
+/// Fila del resumen "Por categoría": nombre, total gastado y parte del total de gastos.
+pub struct CategoryTotal {
+    pub name: str,
+    pub total: i64,
+    pub share: f32,
+}
+
+/// Gastos del mes agrupados por categoría, de mayor a menor.
+pub fn month_expense_categories(d: AppData, mk: str) -> Vec<CategoryTotal> {
+    let names: Vec<str> = []
+    let totals: Vec<i64> = []
+    let grand: i64 = 0i64
+    for t in d.transactions {
+        if month_of(t.date) == mk && t.flow == "expense" {
+            let amt = abs_amount(t.amount)
+            grand += amt
+            let found = false
+            let idx: u64 = 0u64
+            let i: u64 = 0u64
+            for n in names {
+                if n == t.category {
+                    found = true
+                    idx = i
+                }
+                i += 1u64
+            }
+            if found {
+                let j: u64 = 0u64
+                for c in mut totals {
+                    if j == idx { c += amt }
+                    j += 1u64
+                }
+            } else {
+                names.push(t.category.clone())
+                totals.push(amt)
+            }
+        }
+    }
+    let out: Vec<CategoryTotal> = []
+    let guard: u64 = 0u64
+    while out.len() < names.len() && guard < 512u64 {
+        guard += 1u64
+        let best_name = ""
+        let best_total: i64 = -1i64
+        let found = false
+        for i in 0..names.len() {
+            let taken = false
+            for o in out {
+                if o.name == names[i] { taken = true }
+            }
+            if !taken && (!found || totals[i] > best_total) {
+                best_name = names[i].clone()
+                best_total = totals[i]
+                found = true
+            }
+        }
+        if !found { break }
+        let share: f32 = if grand > 0i64 { best_total.to_f32() / grand.to_f32() } else { 0.0 }
+        out.push(CategoryTotal { name: best_name.clone(), total: best_total, share })
+    }
+    out
+}
+
+/// "$ 820.000": monto en pesos con separador de miles es-AR, sin decimales.
+pub fn money_ar(v: i64) -> str {
+    let neg = v < 0i64
+    let n = if neg { -v } else { v }
+    let digits = "${n}"
+    let len = digits.len()
+    let out = ""
+    let i: u64 = 0u64
+    while i < len {
+        let k = len - i
+        out = "${out}${digits[i..i + 1u64]}"
+        if k > 1u64 && (k - 1u64) % 3u64 == 0u64 { out = "${out}." }
+        i += 1u64
+    }
+    if neg { "− $ ${out}" } else { "$ ${out}" }
+}
+
+/// Registro de salud de `date`; si no existe devuelve uno vacío con esa fecha.
+pub fn health_for(d: AppData, date: str) -> HealthDay {
+    for h in d.health {
+        if h.date == date {
+            return HealthDay { date: h.date.clone(), water: h.water, sleep: h.sleep, mood: h.mood.clone(), weight: h.weight, note: h.note.clone() }
+        }
+    }
+    HealthDay { date: date.clone(), water: 0u64, sleep: 0.0, mood: "", weight: 0.0, note: "" }
+}
+
+/// Horas de sueño de los 7 días de la semana L–D de `today` (0.0 si ese día no tiene registro).
+pub fn week_sleeps(d: AppData, today: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for date in week_dates(today) {
+        out.push(health_for(d, date).sleep)
+    }
+    out
+}
+
+/// Promedio de sueño de los días con registro de la semana de `today`.
+pub fn week_sleep_avg(d: AppData, today: str) -> f64 {
+    let sum: f64 = 0.0
+    let n: u64 = 0u64
+    for s in week_sleeps(d, today) {
+        if s > 0.0 {
+            sum += s
+            n += 1u64
+        }
+    }
+    if n == 0u64 { 0.0 } else { sum / n.to_f64() }
+}
+
+/// "7h 38m" a partir de horas decimales ("—" si no hay dato).
+pub fn sleep_label(hours: f64) -> str {
+    if hours <= 0.0 { return "—" }
+    let total = std.f64.round(hours * 60.0).to_i64()
+    let hh = total / 60i64
+    let mm = total - hh * 60i64
+    "${hh}h ${pad2(mm.to_u64())}m"
+}
+
+/// Ánimo más repetido de la semana de `today` (desempata el más reciente); "" si no hay.
+pub fn week_mood(d: AppData, today: str) -> str {
+    let names: Vec<str> = []
+    let counts: Vec<u64> = []
+    let recency: Vec<u64> = []
+    let order: u64 = 0u64
+    for date in week_dates(today) {
+        let h = health_for(d, date)
+        if !h.mood.is_empty() {
+            order += 1u64
+            let found = false
+            let idx: u64 = 0u64
+            let i: u64 = 0u64
+            for n in names {
+                if n == h.mood {
+                    found = true
+                    idx = i
+                }
+                i += 1u64
+            }
+            if found {
+                let j: u64 = 0u64
+                for c in mut counts {
+                    if j == idx { c += 1u64 }
+                    j += 1u64
+                }
+                let k: u64 = 0u64
+                for r in mut recency {
+                    if k == idx { r = order }
+                    k += 1u64
+                }
+            } else {
+                names.push(h.mood.clone())
+                counts.push(1u64)
+                recency.push(order)
+            }
+        }
+    }
+    let best = ""
+    let best_n: u64 = 0u64
+    let best_order: u64 = 0u64
+    for i in 0..names.len() {
+        if counts[i] > best_n || (counts[i] == best_n && recency[i] > best_order) {
+            best = names[i].clone()
+            best_n = counts[i]
+            best_order = recency[i]
+        }
+    }
+    best
+}
+
+/// Último registro con peso cargado (por fecha).
+pub fn weight_latest(d: AppData) -> Option<HealthDay> {
+    let best: Option<HealthDay> = .None
+    let best_day: i64 = -1i64
+    for h in d.health {
+        if h.weight > 0.0 {
+            let day = day_of(h.date)
+            if day >= best_day {
+                best_day = day
+                best = .Some(HealthDay { date: h.date.clone(), water: h.water, sleep: h.sleep, mood: h.mood.clone(), weight: h.weight, note: h.note.clone() })
+            }
+        }
+    }
+    best
+}
+
+/// Variación de peso del mes `mk` (último − primero); 0.0 si hay menos de dos registros.
+pub fn weight_month_delta(d: AppData, mk: str) -> f64 {
+    let first_day = -1i64
+    let first_w = 0.0
+    let last_day = -1i64
+    let last_w = 0.0
+    for h in d.health {
+        if month_of(h.date) == mk && h.weight > 0.0 {
+            let day = day_of(h.date)
+            if first_day < 0i64 || day < first_day {
+                first_day = day
+                first_w = h.weight
+            }
+            if day > last_day {
+                last_day = day
+                last_w = h.weight
+            }
+        }
+    }
+    if first_day < 0i64 || first_day == last_day { return 0.0 }
+    last_w - first_w
+}
+
+/// "62,4": número con coma decimal y un decimal (es-AR).
+pub fn comma1(v: f64) -> str {
+    let neg = v < 0.0
+    let a = if neg { -v } else { v }
+    let scaled = std.f64.round(a * 10.0).to_i64()
+    let whole = scaled / 10i64
+    let frac = scaled - whole * 10i64
+    if neg { "-${whole},${frac}" } else { "${whole},${frac}" }
+}
+
+/// "− 0,4" / "+ 0,8": variación con signo explícito para las notas de peso.
+pub fn signed_comma1(v: f64) -> str {
+    let mag = if v < 0.0 { -v } else { v }
+    let txt = comma1(mag)
+    if v < 0.0 { "− ${txt}" } else if v > 0.0 { "+ ${txt}" } else { txt }
+}

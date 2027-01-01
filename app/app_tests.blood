@@ -514,3 +514,155 @@ test "las piezas de visión se agregan con next_id y se borran por id" {
     // borrar no retrocede el contador de IDs
     assert d.next_id == 902
 }
+
+// ---------------- T5: Money y Health (agregados del mes, derivados de salud y mutaciones) ----------------
+
+test "los agregados de Money salen de las transacciones reales del mes" {
+    let d = pumpum.domain.empty_data()
+    d.next_id = 900
+    d.transactions.push(pumpum.domain.Transaction { id: 1, date: "2026-12-01", title: "Sueldo", category: "Ingreso", flow: "income", amount: 820000 })
+    d.transactions.push(pumpum.domain.Transaction { id: 2, date: "2026-12-03", title: "Alquiler", category: "Hogar", flow: "expense", amount: 310000 })
+    d.transactions.push(pumpum.domain.Transaction { id: 3, date: "2026-12-06", title: "Súper", category: "Comida", flow: "expense", amount: -64300 })
+    d.transactions.push(pumpum.domain.Transaction { id: 4, date: "2026-12-11", title: "Café", category: "Salidas", flow: "expense", amount: 6500 })
+    // cargado fuera de orden a propósito para probar el orden cronológico
+    d.transactions.push(pumpum.domain.Transaction { id: 6, date: "2026-12-05", title: "Farmacia", category: "Salud", flow: "expense", amount: 5000 })
+    d.transactions.push(pumpum.domain.Transaction { id: 5, date: "2027-01-04", title: "Sueldo enero", category: "Ingreso", flow: "income", amount: 800000 })
+
+    // Money muestra el mes de today si tiene movimientos; si no, el último mes con datos
+    assert pumpum.domain.money_month(d, "2026-12-15") == "2026-12"
+    assert pumpum.domain.money_month(d, "2027-01-10") == "2027-01"
+    assert pumpum.domain.money_month(d, "2027-03-02") == "2027-01"
+    assert pumpum.domain.money_month(pumpum.domain.empty_data(), "2027-03-02") == "2027-03"
+    assert pumpum.domain.month_name_upper("2026-12") == "DICIEMBRE"
+    assert pumpum.domain.month_name_upper("2027-01") == "ENERO"
+
+    // ingresos, gastos y ahorro del mes (el monto en negativo se toma en valor absoluto)
+    assert pumpum.domain.month_income(d, "2026-12") == 820000
+    assert pumpum.domain.month_expense(d, "2026-12") == 310000 + 64300 + 6500 + 5000
+    assert pumpum.domain.month_savings(d, "2026-12") == 820000 - (310000 + 64300 + 6500 + 5000)
+    assert pumpum.domain.month_expense(d, "2027-01") == 0
+    assert pumpum.domain.month_savings(d, "2027-02") == 0
+
+    // movimientos del mes en orden cronológico y sin mezclar otros meses
+    let tx = pumpum.domain.transactions_in_month(d, "2026-12")
+    assert tx.len() == 5u64
+    assert tx[0].id == 1
+    assert tx[1].id == 2
+    assert tx[2].id == 6
+    assert tx[3].id == 3
+    assert tx[4].id == 4
+    assert pumpum.domain.transactions_in_month(d, "2027-02").len() == 0u64
+
+    // categorías de gasto de mayor a menor con su parte del total de gastos
+    let cats = pumpum.domain.month_expense_categories(d, "2026-12")
+    assert cats.len() == 4u64
+    assert cats[0].name == "Hogar"
+    assert cats[0].total == 310000
+    assert cats[1].name == "Comida"
+    assert cats[1].total == 64300
+    assert cats[2].name == "Salidas"
+    assert cats[2].total == 6500
+    assert cats[3].name == "Salud"
+    assert cats[3].total == 5000
+    assert cats[0].share > 0.80 && cats[0].share < 0.81
+    assert pumpum.domain.month_expense_categories(d, "2027-02").len() == 0u64
+
+    // montos con formato es-AR ($ 820.000)
+    assert pumpum.domain.money_ar(820000) == "$ 820.000"
+    assert pumpum.domain.money_ar(6500) == "$ 6.500"
+    assert pumpum.domain.money_ar(0) == "$ 0"
+    assert pumpum.domain.money_ar(1234567) == "$ 1.234.567"
+
+    // alta y baja de movimientos con next_id
+    pumpum.domain.transaction_add(mut d, pumpum.domain.TransactionAdd { date: "2026-12-27", title: "Cine", category: "Salidas", flow: "expense", amount: 18500 })
+    assert d.transactions.len() == 7u64
+    assert d.transactions[6].id == 900
+    assert d.transactions[6].date == "2026-12-27"
+    assert d.next_id == 901
+    assert pumpum.domain.month_expense(d, "2026-12") == 310000 + 64300 + 6500 + 5000 + 18500
+    pumpum.domain.transaction_delete(mut d, pumpum.domain.IdPayload { id: 900 })
+    assert d.transactions.len() == 6u64
+    assert d.next_id == 901
+    assert pumpum.domain.month_expense(d, "2026-12") == 310000 + 64300 + 6500 + 5000
+
+    // meta de ahorro
+    pumpum.domain.savings_set(mut d, pumpum.domain.SavingsPayload { name: "Viaje", target: 500000 })
+    assert d.savings.name == "Viaje"
+    assert d.savings.target == 500000
+    assert d.transactions.len() == 6u64
+}
+
+test "los derivados de Health salen de los registros reales" {
+    let d = pumpum.domain.empty_data()
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-28", water: 6, sleep: 6.9, mood: "Un poco cansada", weight: 62.5, note: "" })
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-29", water: 7, sleep: 8.4, mood: "Tranquila", weight: 62.4, note: "Bien" })
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-30", water: 6, sleep: 7.8, mood: "Tranquila", weight: 62.4, note: "Dormí mejor" })
+    d.health.push(pumpum.domain.HealthDay { date: "2026-12-20", water: 6, sleep: 7.0, mood: "Con energía", weight: 62.8, note: "" })
+
+    // entrada de un día puntual; sin registro devuelve una vacía con la fecha pedida
+    let hoy = pumpum.domain.health_for(d, "2026-12-30")
+    assert hoy.water == 6
+    assert hoy.sleep == 7.8
+    assert hoy.mood == "Tranquila"
+    assert hoy.weight == 62.4
+    assert hoy.note == "Dormí mejor"
+    let vacio = pumpum.domain.health_for(d, "2026-12-31")
+    assert vacio.date == "2026-12-31"
+    assert vacio.water == 0
+    assert vacio.mood.is_empty()
+    assert vacio.note.is_empty()
+
+    // semana L–D del 31 dic 2026 = 28 dic … 3 ene: 3 registros y 4 días sin datos
+    let sleeps = pumpum.domain.week_sleeps(d, "2026-12-31")
+    assert sleeps.len() == 7u64
+    assert sleeps[0] == 6.9
+    assert sleeps[1] == 8.4
+    assert sleeps[2] == 7.8
+    assert sleeps[3] == 0.0
+    let avg = pumpum.domain.week_sleep_avg(d, "2026-12-31")
+    assert avg > 7.69 && avg < 7.71
+    assert pumpum.domain.sleep_label(avg) == "7h 42m"
+    assert pumpum.domain.sleep_label(0.0) == "—"
+    assert pumpum.domain.week_sleep_avg(d, "2027-02-10") == 0.0
+
+    // ánimo de la semana: el más repetido; sin registros queda vacío
+    assert pumpum.domain.week_mood(d, "2026-12-31") == "Tranquila"
+    assert pumpum.domain.week_mood(d, "2027-02-10").is_empty()
+
+    // peso: último registro con peso y variación del mes
+    let last_date = ""
+    let last_weight = 0.0
+    match pumpum.domain.weight_latest(d) {
+        .Some(w) => {
+            last_date = w.date.clone()
+            last_weight = w.weight
+        },
+        .None => (),
+    }
+    assert last_date == "2026-12-30"
+    assert last_weight == 62.4
+    assert pumpum.domain.weight_latest(pumpum.domain.empty_data()) is .None
+    let delta = pumpum.domain.weight_month_delta(d, "2026-12")
+    assert delta < -0.39 && delta > -0.41
+    assert pumpum.domain.weight_month_delta(d, "2027-01") == 0.0
+    assert pumpum.domain.comma1(62.4) == "62,4"
+    assert pumpum.domain.comma1(62.45) == "62,5"
+    assert pumpum.domain.signed_comma1(-0.4) == "− 0,4"
+    assert pumpum.domain.signed_comma1(0.8) == "+ 0,8"
+
+    // guardar el registro de hoy actualiza si existe o agrega si falta
+    pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2026-12-30", water: 8, sleep: 8.0, mood: "Con energía", weight: 62.3, note: "Mejor" })
+    assert d.health.len() == 4u64
+    let actualizado = pumpum.domain.health_for(d, "2026-12-30")
+    assert actualizado.water == 8
+    assert actualizado.sleep == 8.0
+    assert actualizado.mood == "Con energía"
+    assert actualizado.weight == 62.3
+    assert actualizado.note == "Mejor"
+    pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2026-12-31", water: 3, sleep: 7.0, mood: "Tranquila", weight: 62.2, note: "" })
+    assert d.health.len() == 5u64
+    assert pumpum.domain.health_for(d, "2026-12-31").water == 3u64
+    // el resto del AppData sigue intacto
+    assert d.settings.name == "Kanna"
+    assert d.transactions.len() == 0u64
+}
