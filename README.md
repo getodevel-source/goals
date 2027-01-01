@@ -1,98 +1,89 @@
 # Goals
 
-Planner personal, simple y en español latinoamericano. Una app de escritorio para Windows hecha para regalar: organiza el día, las metas, los hábitos, las finanzas y el bienestar en un solo lugar. **Todo el repo es Blood**: la interfaz nativa de escritorio (PoraUI sobre `pkg/ui`), el servidor de API JSON, el dominio compartido, el lanzador de escritorio y la herramienta de release.
+Planner personal de escritorio para Windows, escrito 100% en [Blood](https://github.com/anomalyco/blood). Tres ejecutables nativos, sin runtime, sin Electron/Node y sin frontend web. Los datos viven en un JSON local.
 
-> Última versión: [v0.4.2](https://github.com/getodevel-source/goals/releases/latest) · Windows 10/11 x86-64 · datos 100% locales
+> v0.4.2 · Windows 10/11 x86-64 · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
 
-## Qué es
+## Blood vs una app TypeScript/Electron
 
-Tres ejecutables Blood, un solo paquete (`pumpum`):
+Goals es también una medición concreta de Blood contra el stack típico de una app de escritorio en TypeScript (Electron + React/Vite o similar).
+
+Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.4.2, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
+
+| Métrica | Goals (Blood) | App TypeScript/Electron típica |
+|---|---|---|
+| Distribuible | **3,0 MB** zip; **5,9 MB** los 3 exes | 80–200 MB (Chromium + Node + app) |
+| Runtime | ninguno: binarios nativos | Node + Chromium embebidos |
+| Dependencias | 0 npm; 6 deps Blood (`http`, `ui`, `ui.app`, `poraui*`, `motion`) | `node_modules` de cientos de MB en desarrollo |
+| API local | `goals.exe` **1,9 MB**, **8,6 MB** RAM, arranque **~0,53 s**, respuesta **~0,6 ms** | `node.exe` solo: **90 MB** de binario, **54 MB** RAM, arranque **~0,12 s** (server HTTP trivial medido) |
+| UI | `GoalsApp.exe` **3,0 MB**, ventana en **~0,4 s** (API ya arriba), **163 MB** RAM en reposo, **0% CPU** en reposo | Electron mínimo: 80–300 MB RAM, arranque 0,5–3 s |
+| Arranque completo | **~3,0 s** hasta ventana (medido); el lanzador suma ~2 s | 1–4 s típico |
+| Build | check 6,9 s · lint 5,2 s · test 6,1 s · build app 6,0 s (medido, ~6,8k líneas Blood) | `tsc`/Vite 1–5 s incremental; empaquetar Electron: 30 s–minutos |
+| Plataforma | Windows x64 | Windows, macOS y Linux |
+| Ecosistema | chico, pre-alpha | enorme |
+| Instalador / firma | no: zip + acceso directo | sí (`electron-builder`, firma, MSI/DMG) |
+
+> Tauri/WebView2 es la comparación más cercana en peso (binario de 3–10 MB + WebView del sistema), pero depende de WebView2 y suma Rust; no está medido acá.
+
+## Dónde gana Blood (en este proyecto)
+
+- **Peso**: 5,9 MB los tres ejecutables completos; 3,0 MB el zip. Solo `node.exe` en esta máquina pesa 90 MB, 15 veces más, sin contar Chromium ni la app.
+- **Backend mínimo**: la API JSON completa entra en 1,9 MB de binario y 8,6 MB de RAM, contra 90 MB / 54 MB de un server Node trivial.
+- **Cero runtime y cero dependencias npm**: no hay `node_modules`, bundler, VM ni intérprete; un ejecutable por pieza.
+- **UI nativa**: `pkg/ui` dibuja con Win32 + Direct3D 12 + DirectWrite; PoraUI aporta componentes y tema claro/oscuro sin DOM ni CSS.
+- **Un solo lenguaje para todo**: app, API, dominio compartido, lanzador, tooling de release y tests son 6,8k líneas de Blood en 8 archivos.
+- **Tooling integrado sin configuración**: `blood check`, `blood lint`, `blood test` y `blood build`; 24 tests en ~6 s y API local respondiendo en ~0,6 ms.
+- **Contratos explícitos**: ownership sin sintaxis de lifetimes, `needs { ... }` para servicios, `fails { ... }` para errores, `Option`/`Result` con `match` exhaustivo.
+
+## Dónde pierde / deficiencias
+
+- **Blood sigue en pre-alpha**: cambios incompatibles, pocas librerías de terceros y una comunidad mínima comparada con TypeScript; lo que no está en std o en los paquetes Blood se escribe a mano.
+- **IDE y debugging**: LSP y herramientas menos maduras que las de TypeScript; no hay ecosistema npm.
+- **GitHub no reconoce `.blood`**: Linguist no lo tiene, así que no hay syntax highlighting ni estadísticas de lenguaje en GitHub.
+- **Solo Windows**: usa Win32, Direct3D 12, DirectWrite, PowerShell/WinRT inline y `tar.exe`/`curl.exe`. No hay build macOS/Linux de esta app.
+- **Sin instalador ni firma de código**: se distribuye como zip + acceso directo manual; SmartScreen puede advertir. El actualizador es propio (zip + `SHA256SUMS.txt` + PowerShell inline).
+- **RAM y arranque de la UI**: `GoalsApp.exe` usa ~163 MB en reposo (similar a Electron, no es una ventaja) y el arranque completo tarda ~3 s porque el lanzador agrega ~2 s antes de arrancar la API. La API sola arranca en ~0,53 s y la ventana aparece en ~0,4 s.
+- **Toolchain**: check/lint/test/build tardan ~5–7 s cada uno para 6,8k líneas; no es la inmediatez de un dev server TypeScript.
+- **Tests y CI**: 24 tests unitarios/de dominio y renders headless, pero sin CI ni pruebas E2E de UI automatizadas.
+- **Dos escritores del JSON**: la app escribe `data/goals.json` directo y la API mantiene su copia en memoria; la API puede servir estado viejo o pisar cambios de la app.
+- **Detalles de UI**: el selector de idioma no traduce los textos, el tema oscuro no se persiste y las fuentes son las del sistema (Georgia como fallback de Fraunces) en vez de las `.woff2` del diseño.
+
+## Cómo está hecho
+
+Tres ejecutables Blood, un paquete (`pumpum`):
 
 | Ejecutable | Entry | Qué hace |
 |---|---|---|
-| `GoalsApp.exe` | `pumpum.app.main` | La app: ventana nativa 1440×988 con las 9 pantallas + Notificaciones, PoraUI v0.4.0 sobre `pkg/ui`. Lee y escribe `data/goals.json` directo. |
-| `goals.exe` | `pumpum.main` | Servidor HTTP local sin UI: sólo la API JSON `/api/*` en el puerto 8787 (para integraciones o un futuro cliente móvil). Mantiene recordatorios (`Ticker` cada 15 s). |
-| `GoalsDesktop.exe` | `pumpum.launcher.main` | Lanzador: si la API no responde arranca `goals.exe` oculto y espera el health check; abre `GoalsApp.exe`. |
-
-No hay frontend web, ni archivos `.ps1`, ni runtime externo: los tres binarios son código nativo compilado con Blood.
-
-## Pantallas
-
-Las 9 pantallas más Notificaciones están implementadas en `app/main.blood` (`namespace pumpum.app`) con la paleta Doop claro/oscuro y los componentes de PoraUI. Cada una tiene su render headless nativo en `app/screenshots/` (1440×988 @2x):
-
-| Pantalla | Render | Qué hace |
-|---|---|---|
-| **Hoy** | `app/screenshots/hoy.png` · `hoy-oscuro.png` | Saludo, fecha, palabra del año, racha / puntos / nivel, camino del mes, prioridad y tareas del día, alta rápida y hábitos de hoy. |
-| **Calendario** | `app/screenshots/calendario.png` | Grilla mensual con eventos por color, detalle del día, próximos eventos y alta de evento. |
-| **Metas** | `app/screenshots/metas.png` | Metas con hitos, progreso derivado, próximo paso y filtro por categoría. |
-| **Hábitos** | `app/screenshots/habitos.png` | Matriz semanal L–D con celdas por color, racha por hábito, vista Hoy/Semana y alta de hábito. |
-| **Reset** | `app/screenshots/reset.png` | Cierre de mes: lo que funcionó, lo que se suelta, intención, ánimo, diario y mini stats. |
-| **Visión** | `app/screenshots/vision.png` | Vision board del año: tiles por tono con etiqueta y borrado, panel de alta con 6 tonos. |
-| **Money** | `app/screenshots/money.png` | Ingresos, gastos y ahorro del mes, movimientos, desglose por categoría y meta de ahorro. |
-| **Health** | `app/screenshots/health.png` | Agua (vasos clickeables), sueño de la semana, ánimo, peso y nota del día. |
-| **Configuración** | `app/screenshots/configuracion.png` | Perfil, inicio con Windows, PIN, tema oscuro, acceso por API Tailscale (URL, copiar/probar), respaldo export/import, idioma, 5 acentos y actualizaciones. |
-| **Notificaciones** | `app/screenshots/notificaciones.png` | Bandeja real (marcar leídas / limpiar / probar) y panel de Recordatorios con switches. |
-
-### Deltas de fidelidad respecto de los frames Doop
-
-- **Tipografías**: DirectWrite no carga `.woff2`, así que la display usa Georgia del sistema (con itálica real) como fallback de Fraunces, y el cuerpo usa la sans del sistema en lugar de Poppins.
-- **Datos reales**: los renders salen de `data/goals.json`, no del mock de Doop; cambian los eventos del mes, los tiles de Visión y los avisos de la bandeja.
-- **Configuración**: sin ítem de icono en la bandeja; el idioma se cambia con click (cycle); el campo de PIN sólo aparece si el PIN está activo; el chip de versión y la card de Actualizaciones son reales.
-- **Notificaciones**: la campana abre la pantalla de Notificaciones; los avisos del sistema son toasts WinRT disparados desde `pumpum.domain` (sin script auxiliar).
-
-## Qué hace
-
-- **Hoy**: saludo, fecha, palabra del año, racha / puntos / nivel, camino del mes, prioridad del día, alta rápida y hábitos de hoy.
-- **Calendario**, **Metas**, **Hábitos**, **Reset**, **Visión**, **Money**, **Health**: mismas funciones y datos que la versión anterior, ahora en UI nativa.
-- **Configuración**: perfil, palabra del año, 5 acentos, PIN opcional, tema oscuro, inicio automático con Windows, export/import de respaldo (`data/goals.export.json`), URL pública de Tailscale y actualizador.
-- **Notificaciones**: recordatorio diario, aviso de eventos, cierre de mes y logros, deduplicados en `sent`, con toasts nativos de Windows opcionales.
-- **Acceso remoto**: la API JSON sigue escuchando en todas las interfaces, así que se puede consultar por [Tailscale](https://tailscale.com/) (`https://geto-1.taile47ce8.ts.net:8444` con `tailscale serve`). El viejo acceso móvil por navegador ya no existe; queda la API para un futuro cliente.
-
-## Sobre Blood
-
-[Blood](https://github.com/anomalyco/blood) es un lenguaje compilado a código nativo (LLVM) y WebAssembly, creado por [Anomaly](https://github.com/anomalyco). Sigue en **pre-alpha** y cambia rápido, pero trae "baterías incluidas": UI nativa (`pkg/ui`), HTTP, JSON, criptografía, procesos y más en su propio repositorio.
-
-Ventajas que aparecieron al escribir Goals 100% en Blood:
-
-- **Un solo binario por pieza, cero runtime.** `goals.exe` (≈1,9 MB), `GoalsApp.exe` (≈3 MB) y `GoalsDesktop.exe` (≈1 MB). Sin `node_modules`, sin bundler, sin VM, sin instalador de runtime.
-- **Ownership sin sintaxis de lifetimes.** Un escritor o muchos lectores, `view` para préstamos de solo lectura y `move` para transferir; el compilador rastrea los orígenes de cada vista.
-- **Efectos y fallos declarados en la firma.** `needs { std.sys.Fs, std.sys.Net }` dice qué servicios toca una función; `fails { ... }` declara sus errores. En tests los servicios se reemplazan con `provide { std.sys.Clock.Fixed }`.
-- **Errores como valores.** `Option<T>` y `Result<T, E>` con `match` exhaustivo y `?`/`??` explícitos; no hay excepciones sorpresa.
-- **UI nativa.** `pkg/ui` dibuja en Win32 + Direct3D 12 + DirectWrite; [PoraUI](https://github.com/Porabuild/PoraUI) v0.4.0 aporta el sistema de componentes (cards, chips, inputs, switches, progress, charts, íconos Lucide) y el tema claro/oscuro.
-- **Tooling integrado.** `blood check`, `blood lint`, `blood test` (bloques `test "..."`), `blood build`. Sin archivos de configuración de build.
-
-## Arquitectura
+| `GoalsApp.exe` | `pumpum.app.main` | App nativa: 9 pantallas + Notificaciones, PoraUI sobre `pkg/ui`. Lee y escribe `data/goals.json` directo. |
+| `goals.exe` | `pumpum.main` | API JSON local en el puerto 8787 (35 rutas `/api/*`), gate de PIN opcional y recordatorios cada 15 s. Sin UI. |
+| `GoalsDesktop.exe` | `pumpum.launcher.main` | Lanzador: si la API no responde arranca `goals.exe` y espera el health check; abre `GoalsApp.exe`. |
 
 ```
-package.blood          Paquete pumpum 0.4.2: deps http + ui/ui.app + poraui* + motion, ícono assets/goals.ico
-domain.blood           Dominio compartido (pumpum.domain): structs AppData, estado vacío, fixture de ejemplo, mutaciones puras,
-                       paths (data_home/data_file), recordatorios (check_due), toast WinRT inline,
-                       autostart, respaldo, acentos, APP_VERSION y actualizador
-main.blood             API JSON (pumpum.main): http.App con 35 rutas /api/*, gate de PIN, Ticker 15 s
-main_tests.blood       8 tests de dominio/API (mutaciones, logros, recordatorios, round-trip JSON)
-app/main.blood         App nativa (pumpum.app): PoraUI sobre pkg/ui, 9 pantallas + Notificaciones,
-                       tema Doop claro/oscuro, render headless, recordatorios cada 15 s
-app/app_tests.blood    16 tests de la app (dominio aplicado, backup, updater, toast inline, tema)
-app/screenshots/       Renders headless 1440×988@2x de cada pantalla
-desktop/goals_launcher.blood  Lanzador nativo (pumpum.launcher.main): API + GoalsApp.exe
-tools/release.blood    Herramienta de release (pumpum.release.main): checks, builds, zip, SHA256SUMS
-assets/goals.ico       Ícono de Windows del paquete
-design/ brand/         Identidad y pantallas exportadas de Bleed
-docs/                  Documentación de arquitectura, features, operaciones y seguridad
-data/goals.json        Estado persistido (escritura atómica con write_atomic)
+domain.blood        Dominio compartido: structs AppData, mutaciones puras, derivados, recordatorios,
+                    persistencia, toast WinRT inline, autostart, respaldo, actualizador
+main.blood          API JSON (pumpum.main): http.App + Ticker, 35 rutas /api/*, PIN
+app/main.blood      App nativa (pumpum.app): PoraUI sobre pkg/ui, tema Doop claro/oscuro
+app/app_tests.blood 16 tests de la app
+main_tests.blood    8 tests de dominio/API
+desktop/goals_launcher.blood  Lanzador (pumpum.launcher.main)
+tools/release.blood  Release Blood (pumpum.release.main): checks, builds, zip, SHA256SUMS
+app/screenshots/    11 renders headless 1440×988@2x
+design/ brand/      Identidad y pantallas exportadas de Bleed
+docs/               Arquitectura, features, operaciones y seguridad
 ```
 
-- **Dominio único**: `domain.blood` es la única fuente de structs, mutaciones y derivados; lo usan la app nativa, la API y los tests. Cada mutación devuelve el `AppData` completo.
-- **Persistencia**: `<home>/data/goals.json` con `write_atomic`, donde `<home>` = `GOALS_HOME` o la carpeta del ejecutable. Un arranque sin archivo parte de `empty_data()` (sin datos ni perfil, tanto en la API como en la app); si el JSON no decodifica, se renombra a `data/goals.old.json` y se arranca vacío.
-- **API**: `layer App.Goals: http.App, Ticker` con `Shared<Mutex<AppData>>`, `PORT = 8787`, `http.ANY_ADDR` y tick de 15 s. Cualquier ruta fuera de `/api/*` responde `404 {"error": "not found"}`.
-- **PIN opcional**: si está activo, todas las rutas `/api/*` salvo `/api/health` piden el header `x-goals-pin`.
-- **Recordatorios**: `check_due` corre en el `Ticker` de la API y cada 15 s en la app (`Shell.every`); en render headless no corre ni persiste.
-- **Toast nativo**: PowerShell inline (WinRT) generado desde `pumpum.domain.show_windows_toast`; sin archivos auxiliares en disco.
-- **Actualizador**: `pumpum.domain.check_update` (redirect de `github.com/.../releases/latest`, sin la API de GitHub) e `install_update` (zip + `SHA256SUMS.txt`, verificación con `std.crypto.sha256`, `tar.exe` y aplicador PowerShell inline detached).
+- **Datos**: `<home>/data/goals.json` con `write_atomic` (`<home>` = `GOALS_HOME` o la carpeta del ejecutable). Un arranque sin archivo usa `empty_data()` (sin datos ni perfil precargados); si el JSON no decodifica se renombra a `data/goals.old.json` y se arranca vacío.
+- **Pantallas**: Hoy, Calendario, Metas, Hábitos, Reset, Visión, Money, Health, Configuración y Notificaciones; renders en `app/screenshots/`.
+- **API**: `GET /api/health`, `GET /api/state`, `POST /api/settings`, `/api/goals/*`, `/api/habits/*`, `/api/events/*`, `/api/money/*`, `/api/health/save`, `/api/reset/save`, `/api/vision/*`, `/api/focus/*`, `/api/import`, `GET /api/export`, `GET /api/system`, `/api/system/autostart`, `/api/notify/settings`, `/api/notifications/*`, `/api/update/*`. Detalle en [docs/api/http-api.md](docs/api/http-api.md).
+- **Acceso remoto**: la API escucha en todas las interfaces; se puede consultar por Tailscale (`tailscale serve --bg --https=8444 http://127.0.0.1:8787`). No hay UI web ni cliente móvil.
 
-### Rutas de la API JSON
+## Instalar
 
-`GET /api/health` · `GET /api/state` · `POST /api/settings` · `POST /api/goals/{add,update,delete}` · `POST /api/goals/milestone/{add,toggle,delete}` · `POST /api/habits/{add,toggle,delete}` · `POST /api/events/{add,delete}` · `POST /api/money/{add,delete,goal}` · `POST /api/health/save` · `POST /api/reset/save` · `POST /api/vision/{add,delete}` · `POST /api/focus/{add,toggle,delete,set}` · `POST /api/import` · `GET /api/export` · `GET /api/system` · `POST /api/system/autostart` · `POST /api/notify/settings` · `POST /api/notifications/{read,clear,test}` · `GET /api/update/check` · `POST /api/update/install`. Detalle en [docs/api/http-api.md](docs/api/http-api.md).
+1. Descargar [`Goals-0.4.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo.
+2. Abrir `GoalsDesktop.exe`. No requiere navegador, Node ni runtime.
+3. Opcional: acceso directo en el escritorio apuntando a `GoalsDesktop.exe`.
+
+Los datos quedan en `data/goals.json` dentro de la carpeta de la app. La app se actualiza desde **Configuración → Actualizaciones** (verifica `releases/latest` y el SHA-256 del zip).
 
 ## Comandos
 
@@ -109,90 +100,21 @@ blood build pumpum.launcher.main -o .\GoalsDesktop.exe    # lanzador
 blood build pumpum.release.main -o .\release.exe          # herramienta de release
 ```
 
-- Puerto `8787`; tailnet: `https://geto-1.taile47ce8.ts.net:8444` vía `tailscale serve --bg --https=8444 http://127.0.0.1:8787`.
-- Si `goals.exe` está corriendo, Windows no deja sobrescribirlo: cerralo antes de rebuildear.
-- Lanzador en seco (imprime el plan sin lanzar procesos): `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe`.
+- Puerto `8787`. Si `goals.exe` está corriendo, Windows no deja sobrescribirlo: cerralo antes de rebuildear.
+- Release: `.\release.exe` corre check/lint/test, compila los tres exes en `dist/Goals-<ver>/`, copia `README.md`, escribe `VERSION`, arma el zip y `dist/SHA256SUMS.txt`.
+- Renders headless: `GOALS_PORA_SCREEN=<hoy|metas|calendario|habitos|reset|vision|money|health|config|notifs>` (y `GOALS_PORA_DARK=1`) + `.\GoalsApp.exe --headless-render` → PNG en `app/screenshots/`. No corre recordatorios ni persiste; sin `data/goals.json` usa datos de ejemplo.
+- Variables de entorno y API completa: [docs/operations/config.md](docs/operations/config.md) y [docs/api/http-api.md](docs/api/http-api.md).
 
-### Renders headless
+## Documentación
 
-La app expone un modo de captura que no corre recordatorios ni persiste datos:
-
-```powershell
-$env:GOALS_HOME = "$PWD"            # datos del repo (data/goals.json)
-$env:GOALS_PORA_SCREEN = 'hoy'      # hoy | metas | calendario | habitos | reset | vision | money | health | config | notifs
-$env:GOALS_PORA_DARK = '1'          # opcional: tema oscuro
-.\GoalsApp.exe --headless-render
-```
-
-Cada render se guarda como PNG 1440×988@2x en `app/screenshots/<pantalla>.png` (`hoy.png`, `hoy-oscuro.png`, `metas.png`, `calendario.png`, `habitos.png`, `reset.png`, `vision.png`, `money.png`, `health.png`, `configuracion.png`, `notificaciones.png`).
-
-### Variables de entorno
-
-| Variable | Uso |
-|---|---|
-| `GOALS_HOME` | Carpeta base de datos (`<home>/data/goals.json`) y del respaldo (`data/goals.export.json`). Si falta, se usa la carpeta del ejecutable. |
-| `GOALS_PUBLIC_URL` | URL pública de Tailscale que muestra Configuración (por defecto `https://geto-1.taile47ce8.ts.net:8444`). |
-| `GOALS_EXE` | Ruta del ejecutable que registra el inicio automático (por defecto `<home>/goals.exe`). |
-| `GOALS_PORA_SCREEN` | Pantalla que abre la app (y que captura el render headless). |
-| `GOALS_PORA_DARK` | Si está definida, la app arranca en tema oscuro. |
-| `GOALS_LAUNCHER_DRY` | Distinta de `0`: el lanzador imprime el plan y no lanza procesos. |
-
-## Descargar e instalar
-
-1. Descargar [`Goals-0.4.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo (trae `goals.exe`, `GoalsApp.exe`, `GoalsDesktop.exe`, `README.md` y `VERSION`).
-2. Abrir `GoalsDesktop.exe`: arranca la API si hace falta y abre la app nativa. No requiere navegador ni runtime.
-3. Requisitos: Windows 10/11 x86-64.
-
-Los datos viven en `data/goals.json` dentro de la carpeta de la app (`GOALS_HOME` o la carpeta del ejecutable). La API queda en `http://127.0.0.1:8787` para integraciones y para Tailscale.
-
-## Actualizaciones
-
-Repo público de releases: **[getodevel-source/goals](https://github.com/getodevel-source/goals)**. Desde **Configuración → Actualizaciones → Buscar actualización**:
-
-- `GET /api/update/check` sigue el redirect de `github.com/.../releases/latest` con `Cache-Control: no-cache` (sin la API de GitHub, así no lo afecta el rate limit de 60 req/h por IP) y arma la URL del zip.
-- `POST /api/update/install` descarga el zip y `SHA256SUMS.txt` a `data/updates/<ver>/`, verifica el SHA-256 con `std.crypto.sha256`, descomprime con `tar.exe` y lanza un aplicador PowerShell inline en segundo plano (`own_group` + `detach`): espera, cierra `goals`, copia los archivos nuevos y reinicia. La app hace polling de `/api/health` y recarga.
-- Si no hay red o no hay release nueva, responde `error` o `available:false` sin romper nada.
-
-### Publicar una release nueva
-
-1. Subir `APP_VERSION` en `domain.blood` y `version` en `package.blood` (la versión se usa en la UI, en `/api/system` y en la herramienta de release).
-2. Compilar la herramienta y correrla:
-
-```powershell
-blood build pumpum.release.main -o .\release.exe
-.\release.exe                # checks + builds + dist/Goals-<ver>/ + zip + SHA256SUMS.txt
-.\release.exe --skip-build   # usa los exes ya compilados en la raíz
-.\release.exe --no-zip       # stage sin zip ni checksums
-```
-
-`release.exe` corre `blood check`, `blood lint` y `blood test`, compila los tres ejecutables dentro de `dist/Goals-<ver>/`, copia `README.md`, escribe `VERSION`, arma `dist/Goals-<ver>-windows-x86_64.zip` con `tar.exe` y genera `dist/SHA256SUMS.txt`.
-
-3. Commit + tag `vX.Y.Z` + `gh release create vX.Y.Z dist/Goals-X.Y.Z-windows-x86_64.zip dist/SHA256SUMS.txt --title "Goals vX.Y.Z" --notes "..."`.
-
-## Verificación
-
-```powershell
-blood check                                    # ok
-blood lint                                     # 0 findings
-$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test  # 24/24 tests
-```
-
-- 8 tests en `main_tests.blood` (mutaciones, logros, recordatorios con dedupe, round-trip JSON) y 16 en `app/app_tests.blood` (dominio aplicado desde la app, respaldo export/import, autostart, actualizador, toast inline, tema/acentos).
-- Renders headless de las 10 vistas revisados contra sus frames Doop (deltas arriba).
-- Lanzador verificado con `GOALS_LAUNCHER_DRY=1` (plan: iniciar `goals.exe` si la API no responde + abrir `GoalsApp.exe`).
-
-## Qué cambió (100% Blood)
-
-- Se borraron la SPA web estática, todos los scripts `.ps1` y los prototipos de UI. No queda ningún `.js`, `.css`, `.html` ni `.ps1` de aplicación en el repo.
-- La interfaz es ahora la app nativa Blood + PoraUI (`app/main.blood` → `GoalsApp.exe`); el servidor `goals.exe` quedó como API JSON sin UI.
-- El lanzador ya no abre un navegador: lanza `GoalsApp.exe`.
-- El release se arma con `tools/release.blood` en lugar del viejo script de PowerShell; no hay `install.ps1`.
-- El toast nativo y el aplicador de actualizaciones se generan inline desde Blood (sin archivos auxiliares en disco).
-- El acceso desde el celular por navegador desaparece; queda la API JSON por Tailscale para un futuro cliente móvil.
+- [docs/README.md](docs/README.md) — índice de arquitectura, features, operaciones y seguridad.
+- [docs/architecture/c4-context.md](docs/architecture/c4-context.md) · [c4-containers.md](docs/architecture/c4-containers.md) · [deployment.md](docs/architecture/deployment.md)
+- [docs/operations/local-setup.md](docs/operations/local-setup.md) · [config.md](docs/operations/config.md) · [deploy-and-rollback.md](docs/operations/deploy-and-rollback.md) · [errors.md](docs/operations/errors.md)
+- [docs/glossary.md](docs/glossary.md)
 
 ## Créditos
 
-- Diseño e identidad exportados de **[Bleed](https://bleed.run/)** (`design/`, `brand/`).
+- Diseño e identidad exportados de **[Bleed](https://bleed.run/)** (`design/`, `brand/`; tokens en `design/tokens/goals.tokens.json`).
 - Componentes **[PoraUI](https://github.com/Porabuild/PoraUI)** v0.4.0 sobre `pkg/ui`.
-- Iconos [Lucide](https://lucide.dev/) (vía PoraUI).
+- Iconos [Lucide](https://lucide.dev/) vía PoraUI.
 - Lenguaje **[Blood](https://github.com/anomalyco/blood)** y su UI nativa `pkg/ui` por Anomaly.
