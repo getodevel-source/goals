@@ -2,7 +2,7 @@
 
 Planner personal, simple y en español latinoamericano. Una app de escritorio para Windows hecha para regalar: organiza el día, las metas, los hábitos, las finanzas y el bienestar en un solo lugar. **Todo el repo es Blood**: la interfaz nativa de escritorio (PoraUI sobre `pkg/ui`), el servidor de API JSON, el dominio compartido, el lanzador de escritorio y la herramienta de release.
 
-> Última versión: [v0.3.2](https://github.com/getodevel-source/goals/releases/latest) · Windows 10/11 x86-64 · datos 100% locales
+> Última versión: [v0.4.2](https://github.com/getodevel-source/goals/releases/latest) · Windows 10/11 x86-64 · datos 100% locales
 
 ## Qué es
 
@@ -64,7 +64,7 @@ Ventajas que aparecieron al escribir Goals 100% en Blood:
 ## Arquitectura
 
 ```
-package.blood          Paquete pumpum 0.3.2: deps http + ui/ui.app + poraui*, ícono assets/goals.ico
+package.blood          Paquete pumpum 0.4.2: deps http + ui/ui.app + poraui* + motion, ícono assets/goals.ico
 domain.blood           Dominio compartido (pumpum.domain): structs AppData, estado vacío, fixture de ejemplo, mutaciones puras,
                        paths (data_home/data_file), recordatorios (check_due), toast WinRT inline,
                        autostart, respaldo, acentos, APP_VERSION y actualizador
@@ -139,7 +139,7 @@ Cada render se guarda como PNG 1440×988@2x en `app/screenshots/<pantalla>.png` 
 
 ## Descargar e instalar
 
-1. Descargar [`Goals-0.3.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo (trae `goals.exe`, `GoalsApp.exe`, `GoalsDesktop.exe`, `README.md` y `VERSION`).
+1. Descargar [`Goals-0.4.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo (trae `goals.exe`, `GoalsApp.exe`, `GoalsDesktop.exe`, `README.md` y `VERSION`).
 2. Abrir `GoalsDesktop.exe`: arranca la API si hace falta y abre la app nativa. No requiere navegador ni runtime.
 3. Requisitos: Windows 10/11 x86-64.
 

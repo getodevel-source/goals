@@ -36,7 +36,7 @@ blood build pumpum.release.main -o .\release.exe          # herramienta de relea
 - `app/screenshots/`: renders headless de cada pantalla (`hoy`, `hoy-oscuro`, `metas`, `calendario`, `habitos`, `reset`, `vision`, `money`, `health`, `configuracion`, `notificaciones`).
 - `desktop/goals_launcher.blood`: `GoalsDesktop.exe`; valida que exista `GoalsApp.exe`, prueba `/api/health` (curl con fallback TCP), arranca `goals.exe` detached y espera hasta 15 s, y lanza `GoalsApp.exe` detached. `GOALS_LAUNCHER_DRY=1` imprime el plan. Sin navegador.
 - `tools/release.blood`: `release.exe`; corre check/lint/test, compila los tres exes en `dist/Goals-<ver>/`, copia `README.md`, escribe `VERSION`, zipea con `tar.exe` y genera `dist/SHA256SUMS.txt`.
-- `package.blood`: paquete `pumpum` 0.3.2 (deps `http`, `ui`, `ui.app`, `poraui*`; ícono `assets/goals.ico` y metadatos de Windows).
+- `package.blood`: paquete `pumpum` 0.4.2 (deps `http`, `ui`, `ui.app`, `poraui*`, `motion`; ícono `assets/goals.ico` y metadatos de Windows).
 - `design/` y `brand/`: todo lo exportado de Bleed (no editar a mano el JSON del diseño). `docs/`: arquitectura, features, operaciones y seguridad. `README.md`: documentación funcional y de arquitectura.
 
 ## Convenciones

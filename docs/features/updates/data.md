@@ -18,7 +18,7 @@ Respuesta de `check_update()` / `install_update_restarting()`; en la API es el c
 
 | Campo | Tipo | Significado |
 |---|---|---|
-| `current` | `str` | `APP_VERSION` del binario que consulta (`"0.3.2"`) |
+| `current` | `str` | `APP_VERSION` del binario que consulta (`"0.4.2"`) |
 | `latest` | `str` | Versión del tag de la última release, sin la `v` |
 | `available` | `bool` | `version_newer(latest, current)`; queda `false` cuando la instalación terminó de prepararse o cuando hubo error |
 | `url` | `str` | URL del zip: `https://github.com/<UPDATE_REPO>/releases/download/v<latest>/Goals-<latest>-windows-x86_64.zip` |

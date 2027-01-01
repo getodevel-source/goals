@@ -1,6 +1,6 @@
 Package {
     name: "pumpum"
-    version: "0.3.2"
+    version: "0.4.2"
     entry: "pumpum.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
