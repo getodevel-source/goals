@@ -2,13 +2,13 @@
 
 Planner personal de escritorio para Windows, escrito 100% en [Blood](https://github.com/anomalyco/blood). Tres ejecutables nativos, sin runtime, sin Electron/Node y sin frontend web. Los datos viven en un JSON local.
 
-> v0.4.2 · Windows 10/11 x86-64 · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
+> v0.5.0 · Windows 10/11 x86-64 · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
 
 ## Blood vs una app TypeScript/Electron
 
 Goals es también una medición concreta de Blood contra el stack típico de una app de escritorio en TypeScript (Electron + React/Vite o similar).
 
-Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.4.2, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
+Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.5.0, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
 
 | Métrica | Goals (Blood) | App TypeScript/Electron típica |
 |---|---|---|
@@ -31,8 +31,8 @@ Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM,
 - **Backend mínimo**: la API JSON completa entra en 1,9 MB de binario y 8,6 MB de RAM, contra 90 MB / 54 MB de un server Node trivial.
 - **Cero runtime y cero dependencias npm**: no hay `node_modules`, bundler, VM ni intérprete; un ejecutable por pieza.
 - **UI nativa**: `pkg/ui` dibuja con Win32 + Direct3D 12 + DirectWrite; PoraUI aporta componentes y tema claro/oscuro sin DOM ni CSS.
-- **Un solo lenguaje para todo**: app, API, dominio compartido, lanzador, tooling de release y tests son 6,8k líneas de Blood en 8 archivos.
-- **Tooling integrado sin configuración**: `blood check`, `blood lint`, `blood test` y `blood build`; 24 tests en ~6 s y API local respondiendo en ~0,6 ms.
+- **Un solo lenguaje para todo**: app, API, dominio compartido, lanzador, tooling de release y tests son ~9,4k líneas de Blood en 8 archivos.
+- **Tooling integrado sin configuración**: `blood check`, `blood lint`, `blood test` y `blood build`; 28 tests en ~6 s y API local respondiendo en ~0,6 ms.
 - **Contratos explícitos**: ownership sin sintaxis de lifetimes, `needs { ... }` para servicios, `fails { ... }` para errores, `Option`/`Result` con `match` exhaustivo.
 
 ## Dónde pierde / deficiencias
@@ -43,10 +43,10 @@ Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM,
 - **Solo Windows**: usa Win32, Direct3D 12, DirectWrite, PowerShell/WinRT inline y `tar.exe`/`curl.exe`. No hay build macOS/Linux de esta app.
 - **Sin instalador ni firma de código**: se distribuye como zip + acceso directo manual; SmartScreen puede advertir. El actualizador es propio (zip + `SHA256SUMS.txt` + PowerShell inline).
 - **RAM y arranque de la UI**: `GoalsApp.exe` usa ~163 MB en reposo (similar a Electron, no es una ventaja) y el arranque completo tarda ~3 s porque el lanzador agrega ~2 s antes de arrancar la API. La API sola arranca en ~0,53 s y la ventana aparece en ~0,4 s.
-- **Toolchain**: check/lint/test/build tardan ~5–7 s cada uno para 6,8k líneas; no es la inmediatez de un dev server TypeScript.
-- **Tests y CI**: 24 tests unitarios/de dominio y renders headless, pero sin CI ni pruebas E2E de UI automatizadas.
+- **Toolchain**: check/lint/test/build tardan ~5–7 s cada uno para ~9,4k líneas; no es la inmediatez de un dev server TypeScript.
+- **Tests y CI**: 28 tests unitarios/de dominio, de la app y de `on` con validaciones/undo/confirmación, más renders headless claro/oscuro; sin CI remoto ni pruebas E2E de puntero/teclado.
 - **Dos escritores del JSON**: la app escribe `data/goals.json` directo y la API mantiene su copia en memoria; la API puede servir estado viejo o pisar cambios de la app.
-- **Detalles de UI**: el selector de idioma no traduce los textos, el tema oscuro no se persiste y las fuentes son las del sistema (Georgia como fallback de Fraunces) en vez de las `.woff2` del diseño.
+- **Límites conocidos de UI**: el idioma es sólo español (el selector es una etiqueta honesta de sólo lectura), Visión usa gradientes sin selector de imágenes, no hay i18n real ni atajo de búsqueda global, y el tamaño/posición de la ventana no se persiste (sí el tema oscuro en `data/ui_dark`). Las fuentes de display usan Fraunces TTF empaquetada en `assets/fonts/` con fallback a Georgia; el cuerpo sigue con la sans del sistema.
 
 ## Cómo está hecho
 
@@ -62,24 +62,26 @@ Tres ejecutables Blood, un paquete (`pumpum`):
 domain.blood        Dominio compartido: structs AppData, mutaciones puras, derivados, recordatorios,
                     persistencia, toast WinRT inline, autostart, respaldo, actualizador
 main.blood          API JSON (pumpum.main): http.App + Ticker, 35 rutas /api/*, PIN
-app/main.blood      App nativa (pumpum.app): PoraUI sobre pkg/ui, tema Doop claro/oscuro
-app/app_tests.blood 16 tests de la app
-main_tests.blood    8 tests de dominio/API
+app/main.blood      App nativa (pumpum.app): PoraUI sobre pkg/ui, tema Doop claro/oscuro,
+                    CRUD completo, validaciones, toasts/undo/confirmación y animaciones
+app/app_tests.blood 18 tests de la app (dominio aplicado, `on`, validaciones, undo, tema)
+main_tests.blood    10 tests de dominio/API
 desktop/goals_launcher.blood  Lanzador (pumpum.launcher.main)
-tools/release.blood  Release Blood (pumpum.release.main): checks, builds, zip, SHA256SUMS
-app/screenshots/    11 renders headless 1440×988@2x
+tools/release.blood  Release Blood (pumpum.release.main): checks, builds, fuentes, zip, SHA256SUMS
+assets/fonts/       Fraunces TTF + itálica + licencia OFL
+app/screenshots/    20 renders headless 1440×988@2x (10 pantallas claro/oscuro)
 design/ brand/      Identidad y pantallas exportadas de Bleed
 docs/               Arquitectura, features, operaciones y seguridad
 ```
 
 - **Datos**: `<home>/data/goals.json` con `write_atomic` (`<home>` = `GOALS_HOME` o la carpeta del ejecutable). Un arranque sin archivo usa `empty_data()` (sin datos ni perfil precargados); si el JSON no decodifica se renombra a `data/goals.old.json` y se arranca vacío.
-- **Pantallas**: Hoy, Calendario, Metas, Hábitos, Reset, Visión, Money, Health, Configuración y Notificaciones; renders en `app/screenshots/`.
+- **Pantallas**: Hoy (onboarding, tareas del día, prioridad y quick add), Calendario (eventos en grilla, editar/borrar, teclado), Metas (CRUD metas/hitos, filtro), Hábitos (CRUD, vista Hoy/Semana, futuros bloqueados), Reset (meses/historial, cambios sin guardar), Visión (CRUD, reordenar, tonos), Money (meses, filtros, CRUD movimientos, categorías clickeables), Health (fechas/historial, vasos animados, validación), Configuración (Tailscale real, PIN/año validados, tema persistido, import con confirmación, borrar datos) y Notificaciones (filtros, agrupación por día, hora/anticipación editables, borrar/no leída). Toasts con Deshacer, diálogo de confirmación global y estado real de guardado en el sidebar. Renders claro/oscuro en `app/screenshots/`.
 - **API**: `GET /api/health`, `GET /api/state`, `POST /api/settings`, `/api/goals/*`, `/api/habits/*`, `/api/events/*`, `/api/money/*`, `/api/health/save`, `/api/reset/save`, `/api/vision/*`, `/api/focus/*`, `/api/import`, `GET /api/export`, `GET /api/system`, `/api/system/autostart`, `/api/notify/settings`, `/api/notifications/*`, `/api/update/*`. Detalle en [docs/api/http-api.md](docs/api/http-api.md).
 - **Acceso remoto**: la API escucha en todas las interfaces; se puede consultar por Tailscale (`tailscale serve --bg --https=8444 http://127.0.0.1:8787`). No hay UI web ni cliente móvil.
 
 ## Instalar
 
-1. Descargar [`Goals-0.4.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo.
+1. Descargar [`Goals-0.5.0-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo.
 2. Abrir `GoalsDesktop.exe`. No requiere navegador, Node ni runtime.
 3. Opcional: acceso directo en el escritorio apuntando a `GoalsDesktop.exe`.
 
@@ -92,7 +94,7 @@ $env:Path = "$env:LOCALAPPDATA\Programs\LLVM\bin;$env:LOCALAPPDATA\Programs\Bloo
 
 blood check                                    # typecheck / ownership
 blood lint                                     # 0 findings
-$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test   # 24 tests (8 root + 16 app)
+$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test   # 28 tests (10 root + 18 app)
 
 blood build pumpum.main -o .\goals.exe                    # API JSON
 blood build pumpum.app.main -o .\GoalsApp.exe             # app nativa
@@ -101,8 +103,8 @@ blood build pumpum.release.main -o .\release.exe          # herramienta de relea
 ```
 
 - Puerto `8787`. Si `goals.exe` está corriendo, Windows no deja sobrescribirlo: cerralo antes de rebuildear.
-- Release: `.\release.exe` corre check/lint/test, compila los tres exes en `dist/Goals-<ver>/`, copia `README.md`, escribe `VERSION`, arma el zip y `dist/SHA256SUMS.txt`.
-- Renders headless: `GOALS_PORA_SCREEN=<hoy|metas|calendario|habitos|reset|vision|money|health|config|notifs>` (y `GOALS_PORA_DARK=1`) + `.\GoalsApp.exe --headless-render` → PNG en `app/screenshots/`. No corre recordatorios ni persiste; sin `data/goals.json` usa datos de ejemplo.
+- Release: `.\release.exe` corre check/lint/test, compila los tres exes en `dist/Goals-<ver>/`, copia `README.md`, `assets/fonts/`, escribe `VERSION`, arma el zip (incluye `assets/`) y `dist/SHA256SUMS.txt`.
+- Renders headless: con `GOALS_HOME` apuntando a una carpeta temporal sin `data/goals.json` (para usar `seed_data()`), `GOALS_PORA_SCREEN=<hoy|metas|calendario|habitos|reset|vision|money|health|config|notifs>` (y `GOALS_PORA_DARK=1` opcional) + `.\GoalsApp.exe --headless-render app\screenshots\hoy.png --frames 2`. No corre recordatorios ni persiste.
 - Variables de entorno y API completa: [docs/operations/config.md](docs/operations/config.md) y [docs/api/http-api.md](docs/api/http-api.md).
 
 ## Documentación

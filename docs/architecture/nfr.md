@@ -35,7 +35,7 @@ Goals es una app local monousuario (`README.md`, `domain.blood:AppData`): no hay
 | Actualización de UI en vivo | TBD | TBD | TBD | La app mantiene su propio `Model.data`; no relee cambios hechos por la API mientras está abierta. Los recordatorios corren cada 15 s (`app/main.blood:app_shell`, `Shell.every`) |
 | Recordatorios | TBD | TBD | TBD | `Ticker` cada 15 s en la API (`main.blood:tick`, `http.serve_with` con `tick_ms: 15_000`) y `Shell.every` cada 15 s en la app, ambos con `domain.blood:check_due` y dedupe en `AppData.sent` |
 | Accesibilidad / movimiento | TBD | TBD | TBD | Lo que aporta `pkg/ui` + PoraUI (foco, teclado, lector de pantalla); el render headless (`--headless-render`) permite revisar cada pantalla sin ventana |
-| Calidad automatizada | TBD | TBD | TBD | 24 tests de Blood en el paquete `pumpum`: 8 en `main_tests.blood` (dominio/API) y 16 en `app/app_tests.blood` (app); `release.exe` (`tools/release.blood`) corre `blood check`, `blood lint` y `blood test` antes de compilar. No hay tests E2E ni CI versionados en el repo |
+| Calidad automatizada | TBD | TBD | TBD | 28 tests de Blood en el paquete `pumpum`: 10 en `main_tests.blood` (dominio/API) y 18 en `app/app_tests.blood` (app, incluido `on` con validaciones/undo/confirmación); `release.exe` (`tools/release.blood`) corre `blood check`, `blood lint` y `blood test` antes de compilar. No hay tests E2E ni CI versionados en el repo |
 
 ## Open questions
 

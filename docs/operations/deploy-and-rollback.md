@@ -23,8 +23,8 @@ Goals no tiene servidor central ni CI: cada instalación es local y las releases
 ## Deploy (publicar una release)
 
 1. Actualizar la versión en los dos lugares que el repo mantiene sincronizados a mano:
-   - `domain.blood` (`pub const APP_VERSION: str = "0.4.2"`)
-   - `package.blood` (`version: "0.4.2"`)
+   - `domain.blood` (`pub const APP_VERSION: str = "0.5.0"`)
+   - `package.blood` (`version: "0.5.0"`)
 2. Correr la herramienta de release (`tools/release.blood`):
    ```powershell
    blood build pumpum.release.main -o .\release.exe
@@ -33,9 +33,9 @@ Goals no tiene servidor central ni CI: cada instalación es local y las releases
    La herramienta (`tools/release.blood:main`):
    - Toma la versión de `pumpum.domain.APP_VERSION` y rehace de cero el staging `dist/Goals-<ver>/`.
    - Con `--skip-build` copia los exes ya compilados de la raíz; si no, antepone LLVM y Blood al `Path` de los hijos (`path_prefix`, `child_env`), corre `blood check`, `blood lint` y `blood test` (aborta si cualquiera falla) y compila `goals.exe` (`pumpum.main`), `GoalsApp.exe` (`pumpum.app.main`) y `GoalsDesktop.exe` (`pumpum.launcher.main`) directo en el staging.
-   - Copia `README.md` y escribe `VERSION` con la versión.
+   - Copia `README.md`, `assets/fonts/` (Fraunces TTF + itálica + OFL) y escribe `VERSION` con la versión.
    - Con `--no-zip` termina acá.
-   - Comprime `dist/Goals-<ver>-windows-x86_64.zip` con `tar.exe` (contenido: los tres exes, `README.md` y `VERSION`) y escribe `dist/SHA256SUMS.txt` con el SHA-256 en minúsculas del zip.
+   - Comprime `dist/Goals-<ver>-windows-x86_64.zip` con `tar.exe` (contenido: los tres exes, `README.md`, `VERSION` y `assets/`) y escribe `dist/SHA256SUMS.txt` con el SHA-256 en minúsculas del zip.
 3. Publicar: commit + tag `vX.Y.Z` + `gh release create vX.Y.Z dist/Goals-X.Y.Z-windows-x86_64.zip dist/SHA256SUMS.txt --title "Goals vX.Y.Z" --notes "..."` (`AGENTS.md`, `README.md`).
 
 El tag debe ser `v<version>`: `check_update()` deriva la URL del zip como `https://github.com/<repo>/releases/download/v<latest>/Goals-<latest>-windows-x86_64.zip` y de `SHA256SUMS.txt` (`domain.blood:update_zip_url`, `update_sums_url`).

@@ -27,7 +27,7 @@ blood build pumpum.release.main -o .\release.exe
 
 - API local: <http://127.0.0.1:8787> (`main.blood:PORT`). Por Tailscale: <https://geto-1.taile47ce8.ts.net:8444> (`main.blood:PUBLIC_URL`).
 - Datos: `data/goals.json` (`domain.blood:data_file`); logs de la API en `data/goals.err.log`.
-- App nativa: `app/main.blood` (entry `pumpum.app.main`; dependencias `ui`, `ui.app` y `poraui.*` en `package.blood`); renders headless en `app/screenshots/`.
+- App nativa: `app/main.blood` (entry `pumpum.app.main`; dependencias `ui`, `ui.app` y `poraui.*` en `package.blood`); CRUD completo, validaciones, toasts/undo/confirmación, Fraunces TTF en `assets/fonts/`; renders claro/oscuro en `app/screenshots/`.
 - Lanzador en seco (imprime el plan sin lanzar procesos): `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe`.
 - Publicar una release: [Deploy y rollback](operations/deploy-and-rollback.md), con `release.exe` (`tools/release.blood`).
 

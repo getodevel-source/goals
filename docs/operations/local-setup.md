@@ -42,7 +42,7 @@ $env:Path = "$env:LOCALAPPDATA\Programs\LLVM\bin;$env:LOCALAPPDATA\Programs\Bloo
 # 2. Verificar el código
 blood check    # typecheck/ownership
 blood lint     # 0 findings esperado
-$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test   # 24 tests (8 root + 16 app)
+$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test   # 28 tests (10 root + 18 app)
 
 # 3. Compilar (con goals.exe detenido; ver Problemas comunes)
 blood build pumpum.main -o .\goals.exe
