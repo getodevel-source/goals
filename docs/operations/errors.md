@@ -54,11 +54,11 @@ Todos viajan en `UpdateInfo.error` (`domain.blood:UpdateInfo`) con HTTP 200 en l
 | Situación | Respuesta / comportamiento | Dónde |
 |---|---|---|
 | Health check | `GET /api/health` → 200 `{"ok":true}`; es la única ruta que no pasa por el gate de PIN | `main.blood:handle` |
-| PIN activo en la app | El campo de PIN aparece en Configuración sólo si `pin_enabled`; el switch no deja activar un PIN vacío | `app/main.blood:draw_config`, `on` |
+| PIN activo en la app | El campo de PIN aparece en Configuración sólo si `pin_enabled`; el switch se puede activar con PIN vacío (la API no pide header hasta que haya un PIN cargado) | `app/main.blood:draw_config`, `on` |
 | Respaldo exportado | La app escribe `<home>/data/goals.export.json`; si falla muestra `No se pudo exportar el respaldo` | `domain.blood:export_backup`, `app/main.blood` |
 | Respaldo importado inválido | Si el archivo no existe o no decodifica como `AppData`, la app muestra `No hay un respaldo válido en data/goals.export.json` y no toca los datos | `domain.blood:import_backup`, `app/main.blood` |
 | Importación por HTTP | `POST /api/import` → 400 `{"error":"json inválido"}` si el cuerpo no decodifica como `AppData` | `main.blood:handle` |
-| Link de Tailscale | Copiar/abrir el link muestra `No se pudo copiar el link` / `No se pudo abrir el link` si el portapapeles o el navegador fallan | `app/main.blood` |
+| API por Tailscale | Copiar link / Probar API (`/api/health`) muestra `No se pudo copiar el link` / `No se pudo abrir el link` si el portapapeles o el navegador fallan | `app/main.blood` |
 | Inicio automático | Si `autostart_apply` falla, la app muestra `No se pudo cambiar el inicio automático` | `app/main.blood` |
 
 ## Errores de arranque y logs (stderr)
@@ -73,7 +73,7 @@ Todos viajan en `UpdateInfo.error` (`domain.blood:UpdateInfo`) con HTTP 200 en l
 | `Goals: no se pudo mostrar la notificación de Windows` | `powershell.exe` con el toast inline falló o hizo timeout | `domain.blood:show_windows_toast` |
 | `goals: no se pudo crear la carpeta de actualización` | `make_dir_all` de `data/updates/<ver>` falló | `domain.blood:install_update_restarting` |
 | `goals: no se pudo leer SHA256SUMS.txt` | Lectura del archivo falló | `domain.blood:install_update_restarting` |
-| `goals_app: no se pudo leer data/goals.json; se usa estado vacío` | La app nativa no pudo leer/decodificar el archivo y arranca con `empty_data()` | `app/main.blood:load_data` |
+| `goals_app: no se pudo leer data/goals.json; se usa estado vacío` | La app nativa no pudo decodificar el archivo (lo renombra a `data/goals.old.json` si puede) y arranca con `empty_data()` | `app/main.blood:load_data` |
 | `goals_app: no se pudo crear <dir>` | La app nativa no pudo crear `data/` al guardar | `app/main.blood:save_data` |
 | `goals_app: no se pudo guardar data/goals.json` | `write_atomic` de la app nativa falló | `app/main.blood:save_data` |
 | `Goals release: <mensaje>` | Falla de la herramienta de release (paso de blood, copia, zip, SHA-256) | `tools/release.blood` |

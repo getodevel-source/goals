@@ -22,6 +22,11 @@ priv fn load_data() -> pumpum.domain.AppData needs { std.sys.Fs, std.sys.Env, st
     match (try std.json.decode<pumpum.domain.AppData>(text)) {
         .Ok(d) => d,
         .Err(_) => {
+            let backup = "${pumpum.domain.data_home()}/data/goals.old.json"
+            let _ = match (try std.sys.Fs.rename(path, backup)) {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
             let _ = std.sys.Stdio.eprintln("goals_app: no se pudo leer data/goals.json; se usa estado vacío")
             pumpum.domain.empty_data()
         },
@@ -412,6 +417,7 @@ enum Msg {
 struct Model {
     data: pumpum.domain.AppData,
     screen: Screen,
+    nav_last: i64 = 0,
     theme: poraui.theme.Theme,
     today: str,
     quick: str = "",
@@ -464,6 +470,52 @@ struct Model {
 }
 
 // ---------------- helpers UI ----------------
+/// Entero sin signo que persigue `value` con un spring (en el primer render arranca en el valor final).
+priv fn anim_u64<M>(mut v: ui.View<M>, key: str, value: u64, token: motion.Token) -> u64 {
+    let s = v.spring(key, value.to_f32(), token)
+    if s <= 0.0 { 0u64 } else { std.f32.round(s).to_u64() }
+}
+
+/// Entero con signo que persigue `value` con un spring (para montos que pueden ser negativos).
+priv fn anim_i64<M>(mut v: ui.View<M>, key: str, value: i64, token: motion.Token) -> i64 {
+    let s = v.spring(key, value.to_f32(), token)
+    if s >= 0.0 { std.f32.round(s).to_i64() } else { -std.f32.round(-s).to_i64() }
+}
+
+/// Decimal que persigue `value` con un spring (peso, sueño, promedios).
+priv fn anim_f64<M>(mut v: ui.View<M>, key: str, value: f64, token: motion.Token) -> f64 {
+    v.spring(key, value.to_f32(), token).to_f64()
+}
+
+/// Rectángulo redondeado relleno en un canvas (abanico de triángulos desde el centro).
+priv fn rr_fill(mut ctx: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, radius: f32, col: ui.Color) {
+    let r = std.f32.max(0.0, std.f32.min(radius, std.f32.min(w, h) * 0.5))
+    let c0 = ui.canvas.Pt.new(x + w * 0.5, y + h * 0.5)
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let pts: Vec<ui.canvas.Pt> = []
+    let steps: u64 = 6u64
+    let corners: [[f32; 3]; 4] = [
+        [x + r, y + r, std.f32.PI],
+        [x + w - r, y + r, std.f32.PI * 1.5],
+        [x + w - r, y + h - r, 0.0],
+        [x + r, y + h - r, std.f32.PI * 0.5],
+    ]
+    for ci in 0..4u64 {
+        let cc = corners[ci]
+        for k in 0..steps {
+            let a = cc[2] + (k.to_f32() / steps.to_f32()) * (std.f32.PI * 0.5)
+            let (s, co) = std.f32.sin_cos(a)
+            pts.push(ui.canvas.Pt.new(cc[0] + co * r, cc[1] + s * r))
+        }
+    }
+    let n = pts.len()
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1u64) % n]
+        ctx.tri_solid(c0, a, b, col, sharp)
+    }
+}
+
 priv fn panel<M>(mut v: ui.View<M>, key: str, p: Pal, t: poraui.theme.Theme, strong: bool, pad: f32, gap: f32, fill_h: bool, body: (mut ui.View<M>) -> ()) {
     v.stack(key, ui.Box { w: .Fill, h: if fill_h { .Fill } else { .Hug } }) { mut v =>
         let st = ui.Style {
@@ -571,20 +623,13 @@ priv fn nav_item(mut v: ui.View<Msg>, i: u64, text: str, icon: poraui.theme.Icon
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, gap: 0.0 }) { mut v =>
         let go: Msg = .Nav(screen)
         v.on_click(go)
-        // barra violeta activa a la izquierda del pill
-        v.col("bar-slot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 44.0 }, align: .Center, justify: .Center }) { mut v =>
-            if active {
-                v.rect("bar", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 22.0 }, style: v.style(ui.Style { bg: .Some(poraui.ink(p.accent)), corners: .Capsule }) })
-            }
-            v.decorative()
-        }
+        // el fondo activo y la barra violeta los dibuja el indicador deslizante de sidebar()
+        v.spacer("bar-slot", .Fixed { pt: 8.0 }, .Fixed { pt: 44.0 })
         let pill = ui.Style {
-            bg: .Some(poraui.ink(if active { p.glass_strong } else { c(0x00000000) })),
-            hover_bg: .Some(poraui.ink(if active { p.glass_strong } else { p.glass_soft })),
+            bg: .Some(poraui.ink(c(0x00000000))),
+            hover_bg: .Some(poraui.ink(if active { c(0x00000000) } else { p.glass_soft })),
             radius: 16.0,
-            shadow_blur: if active { 16.0 } else { 0.0 },
-            shadow_dy: if active { 6.0 } else { 0.0 },
-            shadow_alpha: if active { 0.09 } else { 0.0 },
+            transition: .Curve(motion.SWIFT.enter),
         }
         v.row("pill", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, gap: 12.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 12.0, bottom: 0.0 }, style: v.style(pill) }) { mut v =>
             poraui.pora_icon(mut v, "ico", icon, 20.0, if active { p.accent } else { p.ink2 }, "", 1.8)
@@ -793,12 +838,28 @@ priv fn sidebar(s: Model, mut v: ui.View<Msg>) {
             display(mut v, "brand-name", "Goals", t, 21.0, 26.0, p.ink)
         }
         label(mut v, "nav-label", "ESPACIO", t, 10.5, ui.FACE_SEMIBOLD, p.accent_deep)
-        v.col("nav-items", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            let names: [str; 9] = ["Hoy", "Calendario", "Metas", "Hábitos", "Reset", "Visión", "Money", "Health", "Configuración"]
-            let icons: [poraui.theme.IconName; 9] = [.House, .CalendarDays, .Target, .CircleCheck, .Moon, .Image, .Wallet, .Heart, .SlidersHorizontal]
-            let screens: [Screen; 9] = [.Hoy, .Calendario, .Metas, .Habitos, .Reset, .Vision, .Money, .Health, .Config]
-            for i in 0..9u64 {
-                nav_item(mut v, i, names[i], icons[i], screens[i], s.screen == screens[i], p, t)
+        let nav_h = 9.0 * 44.0 + 8.0 * 2.0
+        v.stack("nav-items", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            // indicador deslizante (fondo del pill activo + barra violeta) detrás de las filas
+            let nav_w = v.width()
+            let nav_y = v.spring("nav-y", s.nav_last.to_f32() * 46.0, motion.SETTLE)
+            let nav_vis = v.spring("nav-vis", if nav_index(s.screen) >= 0 { 1.0 } else { 0.0 }, motion.SETTLE)
+            v.canvas("nav-indicator", ui.Size { w: nav_w, h: nav_h }) { mut ctx, _ =>
+                let glass = poraui.ink(p.glass_strong)
+                let accent = poraui.ink(p.accent)
+                // sombra suave aproximada (dos capas) + pill glass
+                rr_fill(mut ctx, 4.0, nav_y - 2.0, nav_w - 8.0, 48.0, 20.0, ui.Color.from_rgb(0x000000u32, 0.022 * nav_vis))
+                rr_fill(mut ctx, 8.0, nav_y, nav_w - 8.0, 44.0, 16.0, ui.Color { a: glass.a * nav_vis, ..glass })
+                rr_fill(mut ctx, 2.0, nav_y + 11.0, 4.0, 22.0, 2.0, ui.Color { a: accent.a * nav_vis, ..accent })
+            }
+            v.decorative()
+            v.col("nav-rows", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                let names: [str; 9] = ["Hoy", "Calendario", "Metas", "Hábitos", "Reset", "Visión", "Money", "Health", "Configuración"]
+                let icons: [poraui.theme.IconName; 9] = [.House, .CalendarDays, .Target, .CircleCheck, .Moon, .Image, .Wallet, .Heart, .SlidersHorizontal]
+                let screens: [Screen; 9] = [.Hoy, .Calendario, .Metas, .Habitos, .Reset, .Vision, .Money, .Health, .Config]
+                for i in 0..9u64 {
+                    nav_item(mut v, i, names[i], icons[i], screens[i], s.screen == screens[i], p, t)
+                }
             }
         }
         v.spacer("space", .Fill, .Fill)
@@ -813,11 +874,14 @@ priv fn sidebar(s: Model, mut v: ui.View<Msg>) {
             label(mut v, "saved-text", "Todo guardado", t, 12.0, ui.FACE_MEDIUM, p.ink3)
         }
         v.spacer("foot-gap2", .Hug, .Fixed { pt: 4.0 })
+        let me_name = if s.data.settings.name.is_empty() { "Tu perfil" } else { s.data.settings.name.clone() }
         v.row("me", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets { left: 10.0, top: 2.0, right: 8.0, bottom: 2.0 } }) { mut v =>
-            poraui.avatar(mut v, "me-av", s.data.settings.name, t, poraui.Avatar { size: 36.0, color: .Accent })
+            poraui.avatar(mut v, "me-av", me_name.clone(), t, poraui.Avatar { size: 36.0, color: .Accent })
             v.col("me-col", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
-                label(mut v, "me-name", s.data.settings.name, t, 13.5, ui.FACE_SEMIBOLD, p.ink)
-                label(mut v, "me-sub", "Nivel ${level} · ${points} puntos", t, 11.5, ui.FACE_REGULAR, p.ink3)
+                let a_level = anim_u64(mut v, "me-level", level, motion.SETTLE)
+                let a_points = anim_u64(mut v, "me-points", points, motion.SETTLE)
+                label(mut v, "me-name", me_name, t, 13.5, ui.FACE_SEMIBOLD, p.ink)
+                label(mut v, "me-sub", "Nivel ${a_level} · ${a_points} puntos", t, 11.5, ui.FACE_REGULAR, p.ink3)
             }
         }
     }
@@ -836,15 +900,27 @@ priv fn header_hoy(s: Model, mut v: ui.View<Msg>) {
         v.col("greet", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
             label(mut v, "kicker", pumpum.domain.eyebrow(s.today), t, 10.5, ui.FACE_SEMIBOLD, p.accent_deep)
             v.row("greet-line", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Baseline }) { mut v =>
-                display(mut v, "hello", "Buenas tardes, ", t, 36.0, 46.0, p.ink)
-                display_italic(mut v, "name", s.data.settings.name, t, 36.0, 46.0, p.accent_deep)
+                if s.data.settings.name.is_empty() {
+                    display(mut v, "hello", "Buenas tardes", t, 36.0, 46.0, p.ink)
+                } else {
+                    display(mut v, "hello", "Buenas tardes, ", t, 36.0, 46.0, p.ink)
+                    display_italic(mut v, "name", s.data.settings.name, t, 36.0, 46.0, p.accent_deep)
+                }
             }
-            label(mut v, "sub", "Tu palabra para ${s.data.settings.year} es ${s.data.settings.word} — te faltan ${remaining} marcas para cerrar el año.", t, 13.0, ui.FACE_REGULAR, p.ink2)
+            if s.data.settings.word.is_empty() {
+                label(mut v, "sub", "Configurá tu nombre y tu palabra del año en Configuración.", t, 13.0, ui.FACE_REGULAR, p.ink2)
+            } else {
+                let a_rem = anim_u64(mut v, "greet-rem", remaining, motion.SETTLE)
+                label(mut v, "sub", "Tu palabra para ${s.data.settings.year} es ${s.data.settings.word} — te faltan ${a_rem} marcas para cerrar el año.", t, 13.0, ui.FACE_REGULAR, p.ink2)
+            }
         }
         v.row("head-r", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
-            dot_chip(mut v, "c-streak", "${streak} días de racha", p.gold, p.gold_soft, p.gold_strong, p, t)
-            dot_chip(mut v, "c-points", "${points} puntos", p.accent, p.accent_soft, p.accent_deep, p, t)
-            dot_chip(mut v, "c-level", "Nivel ${level}", p.emerald, p.emerald_soft, p.emerald, p, t)
+            let a_streak = anim_u64(mut v, "h-streak", streak, motion.SETTLE)
+            let a_points = anim_u64(mut v, "h-points", points, motion.SETTLE)
+            let a_level = anim_u64(mut v, "h-level", level, motion.SETTLE)
+            dot_chip(mut v, "c-streak", "${a_streak} días de racha", p.gold, p.gold_soft, p.gold_strong, p, t)
+            dot_chip(mut v, "c-points", "${a_points} puntos", p.accent, p.accent_soft, p.accent_deep, p, t)
+            dot_chip(mut v, "c-level", "Nivel ${a_level}", p.emerald, p.emerald_soft, p.emerald, p, t)
             icon_button(mut v, "bell", "Notificaciones", .Bell, p, .Nav(.Notifs))
             icon_button(mut v, "theme", if t.is_dark() { "Tema claro" } else { "Tema oscuro" }, if t.is_dark() { .Sun } else { .Moon }, p, .ToggleTheme)
         }
@@ -942,8 +1018,9 @@ priv fn header(s: Model, mut v: ui.View<Msg>) {
             let p = pal_acc(s.theme.is_dark(), s.data.settings.accent)
             let unread = pumpum.domain.unread_count(s.data)
             let total = s.data.notifications.len()
+            let a_unread = anim_u64(mut v, "notif-unread", unread, motion.SETTLE)
             if unread > 0u64 {
-                dot_chip(mut v, "notif-unread", "${unread} sin leer", p.accent, p.accent_soft, p.accent_deep, p, s.theme)
+                dot_chip(mut v, "notif-unread", "${a_unread} sin leer", p.accent, p.accent_soft, p.accent_deep, p, s.theme)
             } else {
                 dot_chip(mut v, "notif-unread", "Todo al día", p.emerald_bright, p.emerald_soft, p.emerald, p, s.theme)
             }
@@ -958,6 +1035,7 @@ priv fn header(s: Model, mut v: ui.View<Msg>) {
 priv fn ring_pct<M>(mut v: ui.View<M>, pct: f32, p: Pal, t: poraui.theme.Theme) {
     let pct_i = (pct * 100.0).to_u64()
     v.stack("hero-ring", ui.Box { w: .Fixed { pt: 108.0 }, h: .Fixed { pt: 108.0 } }) { mut v =>
+        let pct_anim = anim_u64(mut v, "ring-pct", pct_i, motion.SETTLE)
         poraui.progress_circle(mut v, "arc", "${pct_i}% del año", pct, t, poraui.ProgressCircle { size: 108.0, thickness: 10.0, color: .Accent })
         v.row("ring-wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let inner_st = ui.Style {
@@ -967,7 +1045,7 @@ priv fn ring_pct<M>(mut v: ui.View<M>, pct: f32, p: Pal, t: poraui.theme.Theme) 
                 border: .Some(poraui.ink(p.glass_border)),
             }
             v.col("ring-in", ui.Box { w: .Fixed { pt: 82.0 }, h: .Fixed { pt: 82.0 }, align: .Center, justify: .Center, gap: 0.0, style: v.style(inner_st) }) { mut v =>
-                display(mut v, "ring-val", "${pct_i}%", t, 22.0, 25.0, p.ink)
+                display(mut v, "ring-val", "${pct_anim}%", t, 22.0, 25.0, p.ink)
                 label(mut v, "ring-cap", "DEL AÑO", t, 9.5, ui.FACE_SEMIBOLD, p.ink3)
             }
         }
@@ -986,21 +1064,29 @@ priv fn draw_hoy(s: Model, mut v: ui.View<Msg>) {
     let habit_ratio: f32 = if total == 0 { 0.0 } else { done.to_f32() / total.to_f32() }
     let remaining = ms_total - ms_done
 
+    let word_val = if s.data.settings.word.is_empty() { "—" } else { s.data.settings.word.clone() }
     // fila de stats (4 tarjetas glass)
     v.row("stats", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-        stat_card(mut v, "stat-path", p, t, "Camino del mes", "${pct_i}%", "${remaining} marcas restantes", p.accent, .Target, p.accent, p.accent_soft)
-        stat_card(mut v, "stat-habits", p, t, "Hábitos de hoy", "${done} de ${total}", if done == total && total > 0 { "¡Día completo!" } else { "En progreso" }, p.emerald, .CircleCheck, p.emerald, p.emerald_soft)
-        stat_card(mut v, "stat-goals", p, t, "Metas activas", "${s.data.goals.len()}", "${ms_done} de ${ms_total} hitos", p.accent, .Flag, p.accent, p.accent_soft)
-        stat_card(mut v, "stat-word", p, t, "Palabra del año", s.data.settings.word, "${s.data.settings.year}", p.gold_strong, .Sparkles, p.gold, p.gold_soft)
+        let a_pct = anim_u64(mut v, "stat-path", pct_i, motion.SETTLE)
+        let a_done = anim_u64(mut v, "stat-hab", done, motion.SETTLE)
+        let a_goals = anim_u64(mut v, "stat-goals", s.data.goals.len(), motion.SETTLE)
+        let a_ms = anim_u64(mut v, "stat-ms", ms_done, motion.SETTLE)
+        let a_rem = anim_u64(mut v, "stat-rem", remaining, motion.SETTLE)
+        stat_card(mut v, "stat-path", p, t, "Camino del mes", "${a_pct}%", "${a_rem} marcas restantes", p.accent, .Target, p.accent, p.accent_soft)
+        stat_card(mut v, "stat-habits", p, t, "Hábitos de hoy", "${a_done} de ${total}", if done == total && total > 0 { "¡Día completo!" } else { "En progreso" }, p.emerald, .CircleCheck, p.emerald, p.emerald_soft)
+        stat_card(mut v, "stat-goals", p, t, "Metas activas", "${a_goals}", "${a_ms} de ${ms_total} hitos", p.accent, .Flag, p.accent, p.accent_soft)
+        stat_card(mut v, "stat-word", p, t, "Palabra del año", word_val, "${s.data.settings.year}", p.gold_strong, .Sparkles, p.gold, p.gold_soft)
     }
 
     // hero: camino del mes
     panel(mut v, "hero", p, t, true, 26.0, 6.0, false) { mut v =>
         v.row("hero-row", ui.Box { w: .Fill, h: .Hug, gap: 22.0, align: .Center }) { mut v =>
             v.col("hero-l", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                let a_pct = anim_u64(mut v, "hero-pct", pct_i, motion.SETTLE)
+                let a_rem = anim_u64(mut v, "hero-rem", remaining, motion.SETTLE)
                 label(mut v, "hero-kicker", "TU CAMINO ESTE MES", t, 10.5, ui.FACE_SEMIBOLD, p.accent_deep)
-                display(mut v, "hero-title", "${pct_i}% del camino recorrido", t, 30.0, 36.0, p.ink)
-                label(mut v, "hero-sub", "Hitos de tus metas completados. Te faltan ${remaining} para cerrar el año.", t, 13.0, ui.FACE_REGULAR, p.ink2)
+                display(mut v, "hero-title", "${a_pct}% del camino recorrido", t, 30.0, 36.0, p.ink)
+                label(mut v, "hero-sub", "Hitos de tus metas completados. Te faltan ${a_rem} para cerrar el año.", t, 13.0, ui.FACE_REGULAR, p.ink2)
                 v.spacer("bar-gap", .Hug, .Fixed { pt: 7.0 })
                 poraui.progress_bar(mut v, "hero-bar", "", .Some(pct), t, poraui.Progress { width: 952.0, height: 10.0, color: .Accent, show_value: false })
                 v.row("hero-meta", ui.Box { w: .Fixed { pt: 952.0 }, h: .Hug, gap: 0.0, justify: .SpaceBetween }) { mut v =>
@@ -1052,8 +1138,9 @@ priv fn draw_hoy(s: Model, mut v: ui.View<Msg>) {
     let tracks: [ui.GridTrack; 2] = [ui.GridTrack.fr(1.3), ui.GridTrack.fr(1.0)]
     v.grid("bottom", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, tracks) { mut v =>
         panel(mut v, "habits", p, t, true, 22.0, 4.0, true) { mut v =>
+            let a_done = anim_u64(mut v, "hab-done", done, motion.SETTLE)
             poraui.card_title(mut v, "Hábitos de hoy", t)
-            poraui.card_description(mut v, "${done} de ${total} completados", t)
+            poraui.card_description(mut v, "${a_done} de ${total} completados", t)
             v.spacer("hab-bar-gap", .Hug, .Fixed { pt: 4.0 })
             poraui.progress_bar(mut v, "hab-bar", "", .Some(habit_ratio), t, poraui.Progress { width: 584.0, height: 8.0, color: .Success, show_value: false })
             v.spacer("hab-list-gap", .Hug, .Fixed { pt: 4.0 })
@@ -1117,11 +1204,12 @@ priv fn draw_metas(s: Model, mut v: ui.View<Msg>) {
             let prog = pumpum.domain.goal_progress(g)
             let pct_i = (prog * 100.0).to_u64()
             panel(mut v, "goal-${g.id}", p, t, true, 18.0, 8.0, false) { mut v =>
+                let a_pct = anim_u64(mut v, "pct", pct_i, motion.SETTLE)
                 v.row("g-head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     poraui.card_title(mut v, g.title, t)
                     v.spacer("sp", .Fill, .Hug)
                     poraui.chip(mut v, "g-cat-${g.id}", g.category, t, poraui.Chip { color: .Accent, icon: .Some(.Target) })
-                    poraui.chip(mut v, "g-pct-${g.id}", "${pct_i}%", t, poraui.Chip { color: .Success })
+                    poraui.chip(mut v, "g-pct-${g.id}", "${a_pct}%", t, poraui.Chip { color: .Success })
                 }
                 poraui.card_description(mut v, "${g.milestones.len()} hitos · ${g.due}", t)
                 poraui.progress_bar(mut v, "g-bar-${g.id}", "Progreso", .Some(prog), t, poraui.Progress { width: 900.0, color: .Success })
@@ -1445,7 +1533,8 @@ priv fn draw_habitos(s: Model, mut v: ui.View<Msg>) {
     let dows: [str; 7] = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"]
 
     v.row("hab-chips", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        dot_chip(mut v, "c-hab-done", "${done_today} de ${total} completados hoy", p.emerald_bright, p.emerald_soft, p.emerald, p, t)
+        let a_done = anim_u64(mut v, "hab-today", done_today, motion.SETTLE)
+        dot_chip(mut v, "c-hab-done", "${a_done} de ${total} completados hoy", p.emerald_bright, p.emerald_soft, p.emerald, p, t)
         dot_chip(mut v, "c-hab-week", pumpum.domain.week_label(s.today), p.ink3, p.glass, p.ink2, p, t)
     }
 
@@ -1495,7 +1584,8 @@ priv fn draw_habitos(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
                 v.row("streak", ui.Box { w: .Fixed { pt: 92.0 }, h: .Hug, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
-                    label(mut v, "s", "${streak} días", t, 12.5, ui.FACE_SEMIBOLD, if streak > 0u64 { tone.strong } else { p.ink4 })
+                    let a_streak = anim_u64(mut v, "streak", streak, motion.SETTLE)
+                    label(mut v, "s", "${a_streak} días", t, 12.5, ui.FACE_SEMIBOLD, if streak > 0u64 { tone.strong } else { p.ink4 })
                 }
             }
         }
@@ -1612,9 +1702,12 @@ priv fn draw_reset(s: Model, mut v: ui.View<Msg>) {
                 label(mut v, "diary-meta", "Se guarda con tu Reset de ${month_name}", t, 11.0, ui.FACE_MEDIUM, p.ink3)
                 v.spacer("mini-gap", .Hug, .Fixed { pt: 10.0 })
                 v.row("mini-grid", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                    mini_stat(mut v, "mini-ev", p, t, "Días especiales", "${pumpum.domain.month_event_count(s.data, month)} eventos guardados", p.gold)
-                    mini_stat(mut v, "mini-hab", p, t, "Hábitos completados", "${pumpum.domain.month_habit_marks(s.data, month)} marcas este mes", p.accent)
-                    mini_stat(mut v, "mini-goals", p, t, "Metas activas", "${s.data.goals.len()} metas en camino", p.emerald_bright)
+                    let a_ev = anim_u64(mut v, "mini-ev", pumpum.domain.month_event_count(s.data, month), motion.SETTLE)
+                    let a_hab = anim_u64(mut v, "mini-hab", pumpum.domain.month_habit_marks(s.data, month), motion.SETTLE)
+                    let a_goals = anim_u64(mut v, "mini-goals", s.data.goals.len(), motion.SETTLE)
+                    mini_stat(mut v, "mini-ev", p, t, "Días especiales", "${a_ev} eventos guardados", p.gold)
+                    mini_stat(mut v, "mini-hab", p, t, "Hábitos completados", "${a_hab} marcas este mes", p.accent)
+                    mini_stat(mut v, "mini-goals", p, t, "Metas activas", "${a_goals} metas en camino", p.emerald_bright)
                 }
             }
         }
@@ -1835,12 +1928,13 @@ priv fn category_row(mut v: ui.View<Msg>, key: str, cat: pumpum.domain.CategoryT
     let tone_name = cat_tone_name(cat.name)
     let tn = tone_of(tone_name, p)
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 7.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        let a_total = anim_i64(mut v, "total", cat.total, motion.SETTLE)
         v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
             v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(poraui.ink(tn.color)), corners: .Circle }) })
             v.decorative()
             label(mut v, "name", cat.name, t, 13.0, ui.FACE_SEMIBOLD, p.ink)
             v.spacer("sp", .Fill, .Hug)
-            label(mut v, "val", pumpum.domain.money_ar(cat.total), t, 13.0, ui.FACE_SEMIBOLD, p.ink)
+            label(mut v, "val", pumpum.domain.money_ar(a_total), t, 13.0, ui.FACE_SEMIBOLD, p.ink)
         }
         tone_bar(mut v, "bar", cat.share, 380.0, tone_name, p)
     }
@@ -1895,13 +1989,18 @@ priv fn draw_money(s: Model, mut v: ui.View<Msg>) {
     let missing = if target > saved { target - saved } else { 0i64 }
     let month_name = pumpum.domain.month_name_of(mk)
     let sav_name = if s.data.savings.name.is_empty() { "Meta de ahorro" } else { s.data.savings.name.clone() }
-    let sav_hint = if target > 0i64 { "${sav_pct}% · faltan ${pumpum.domain.money_ar(missing)}" } else { "Definí una meta con el lápiz" }
 
     v.col("money", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
         v.row("stats", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-            stat_card(mut v, "mny-income", p, t, "Ingresos", pumpum.domain.money_ar(income), "${inc_n} movimientos este mes", p.emerald, .DollarSign, p.emerald_bright, p.emerald_soft)
-            stat_card(mut v, "mny-expense", p, t, "Gastos", pumpum.domain.money_ar(expense), "${pct_exp}% de tus ingresos", p.rose, .TrendingDown, p.rose, p.rose_soft)
-            stat_card(mut v, "mny-savings", p, t, "Ahorro", pumpum.domain.money_ar(saved), "${pct_sav}% de tus ingresos", p.accent, .Wallet, p.accent, p.accent_soft)
+            let a_income = anim_i64(mut v, "mny-income", income, motion.SETTLE)
+            let a_expense = anim_i64(mut v, "mny-expense", expense, motion.SETTLE)
+            let a_saved = anim_i64(mut v, "mny-saved", saved, motion.SETTLE)
+            let a_pct_exp = anim_u64(mut v, "mny-pct-exp", pct_exp, motion.SETTLE)
+            let a_pct_sav = anim_u64(mut v, "mny-pct-sav", pct_sav, motion.SETTLE)
+            let a_inc_n = anim_u64(mut v, "mny-inc-n", inc_n, motion.SETTLE)
+            stat_card(mut v, "mny-income", p, t, "Ingresos", pumpum.domain.money_ar(a_income), "${a_inc_n} movimientos este mes", p.emerald, .DollarSign, p.emerald_bright, p.emerald_soft)
+            stat_card(mut v, "mny-expense", p, t, "Gastos", pumpum.domain.money_ar(a_expense), "${a_pct_exp}% de tus ingresos", p.rose, .TrendingDown, p.rose, p.rose_soft)
+            stat_card(mut v, "mny-savings", p, t, "Ahorro", pumpum.domain.money_ar(a_saved), "${a_pct_sav}% de tus ingresos", p.accent, .Wallet, p.accent, p.accent_soft)
         }
         if s.mny_form {
             panel(mut v, "mny-form", p, t, true, 14.0, 6.0, false) { mut v =>
@@ -1919,8 +2018,9 @@ priv fn draw_money(s: Model, mut v: ui.View<Msg>) {
         }
         v.row("mid", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Start }) { mut v =>
             panel_tall(mut v, "tx-card", p, 22.0, 0.0) { mut v =>
+                let a_tx = anim_u64(mut v, "tx-count", tx.len(), motion.SETTLE)
                 poraui.card_title(mut v, "Movimientos recientes", t)
-                poraui.card_description(mut v, "${tx.len()} movimientos en ${month_name}", t)
+                poraui.card_description(mut v, "${a_tx} movimientos en ${month_name}", t)
                 v.spacer("tx-gap", .Hug, .Fixed { pt: 6.0 })
                 if tx.len() == 0u64 {
                     label(mut v, "tx-empty", "Sin movimientos en ${month_name}. Sumá uno con Movimiento.", t, 13.0, ui.FACE_REGULAR, p.ink3)
@@ -1946,6 +2046,9 @@ priv fn draw_money(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
                 panel(mut v, "sav-card", p, t, true, 22.0, 2.0, false) { mut v =>
+                    let a_saved = anim_i64(mut v, "sav-saved", saved, motion.SETTLE)
+                    let a_sav_pct = anim_u64(mut v, "sav-pct", sav_pct, motion.SETTLE)
+                    let a_missing = anim_i64(mut v, "sav-missing", missing, motion.SETTLE)
                     v.row("sav-head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                         poraui.card_title(mut v, sav_name, t)
                         v.spacer("sp", .Fill, .Hug)
@@ -1973,13 +2076,14 @@ priv fn draw_money(s: Model, mut v: ui.View<Msg>) {
                     }
                     v.spacer("sav-amt-gap", .Hug, .Fixed { pt: 6.0 })
                     v.row("sav-amt-row", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Baseline }) { mut v =>
-                        display(mut v, "sav-amt", pumpum.domain.money_ar(saved), t, 30.0, 36.0, p.ink)
+                        display(mut v, "sav-amt", pumpum.domain.money_ar(a_saved), t, 30.0, 36.0, p.ink)
                         label(mut v, "sav-target", "de ${pumpum.domain.money_ar(target)}", t, 12.0, ui.FACE_MEDIUM, p.ink3)
                     }
                     v.spacer("sav-gap", .Hug, .Fixed { pt: 6.0 })
                     tone_bar(mut v, "sav-bar", sav_frac, 380.0, "violet", p)
                     v.spacer("sav-gap2", .Hug, .Fixed { pt: 4.0 })
-                    label(mut v, "sav-hint", sav_hint, t, 11.5, ui.FACE_MEDIUM, p.ink3)
+                    let sav_hint_anim = if target > 0i64 { "${a_sav_pct}% · faltan ${pumpum.domain.money_ar(a_missing)}" } else { "Definí una meta con el lápiz" }
+                    label(mut v, "sav-hint", sav_hint_anim, t, 11.5, ui.FACE_MEDIUM, p.ink3)
                 }
             }
         }
@@ -2095,17 +2199,20 @@ priv fn draw_health(s: Model, mut v: ui.View<Msg>) {
     } else {
         "último registro"
     }
-    let wt_val_txt = if wt_val > 0.0 { "${pumpum.domain.comma1(wt_val)} kg" } else { "—" }
     let note_meta = if has_today { "Guardado hoy a las ${s.he_saved_hm}" } else { "Todavía no guardaste tu registro de hoy" }
     let dows: [str; 7] = ["L", "M", "M", "J", "V", "S", "D"]
     let moods: [str; 4] = ["Con energía", "Tranquila", "Un poco cansada", "Con dolor de cabeza"]
     let mtones: [str; 4] = ["emerald", "violet", "gold", "rose"]
 
     v.row("stats", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-        stat_card(mut v, "he-water", p, t, "Agua", "${s.he_water} / 8", "vasos hoy", p.info_strong, .Droplet, p.info, p.info_soft)
-        stat_card(mut v, "he-sleep", p, t, "Sueño", pumpum.domain.sleep_label(avg), "promedio de la semana", p.accent, .Moon, p.accent, p.accent_soft)
+        let a_water = anim_u64(mut v, "he-water-val", s.he_water, motion.SETTLE)
+        let a_sleep = anim_f64(mut v, "he-sleep-val", avg, motion.SETTLE)
+        let a_weight = anim_f64(mut v, "he-weight-val", wt_val, motion.SETTLE)
+        let a_wt_txt = if wt_val > 0.0 { "${pumpum.domain.comma1(a_weight)} kg" } else { "—" }
+        stat_card(mut v, "he-water", p, t, "Agua", "${a_water} / 8", "vasos hoy", p.info_strong, .Droplet, p.info, p.info_soft)
+        stat_card(mut v, "he-sleep", p, t, "Sueño", pumpum.domain.sleep_label(a_sleep), "promedio de la semana", p.accent, .Moon, p.accent, p.accent_soft)
         stat_card(mut v, "he-mood", p, t, "Ánimo", mood_val, mood_note, p.rose, .Smile, p.rose, p.rose_soft)
-        stat_card(mut v, "he-weight", p, t, "Peso", wt_val_txt, wt_note, p.emerald, .Activity, p.emerald_bright, p.emerald_soft)
+        stat_card(mut v, "he-weight", p, t, "Peso", a_wt_txt, wt_note, p.emerald, .Activity, p.emerald_bright, p.emerald_soft)
     }
     v.row("mid", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Start }) { mut v =>
         panel_tall(mut v, "he-today", p, 22.0, 0.0) { mut v =>
@@ -2153,7 +2260,8 @@ priv fn draw_health(s: Model, mut v: ui.View<Msg>) {
                 }
             }
             v.spacer("cap-gap", .Hug, .Fixed { pt: 10.0 })
-            label(mut v, "chart-cap", "Horas de sueño · promedio ${pumpum.domain.sleep_label(avg)}", t, 11.5, ui.FACE_REGULAR, p.ink3)
+            let a_avg = anim_f64(mut v, "he-cap-avg", avg, motion.SETTLE)
+            label(mut v, "chart-cap", "Horas de sueño · promedio ${pumpum.domain.sleep_label(a_avg)}", t, 11.5, ui.FACE_REGULAR, p.ink3)
             v.spacer("fields-gap", .Hug, .Fixed { pt: 12.0 })
             poraui.separator(mut v, "he-sep", .Horizontal, t)
             v.row("he-fields", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .End, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -2426,7 +2534,7 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
         // columna derecha: acceso desde el celular + datos y respaldo
         v.col("cfg-right", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
             panel(mut v, "cfg-access", p, t, true, 22.0, 2.0, false) { mut v =>
-                cfg_card_head(mut v, "Acceso desde el celular", "Misma app en tu compu y en tu teléfono por Tailscale", t, p)
+                cfg_card_head(mut v, "API por Tailscale", "API JSON para integraciones y clientes (la app nativa corre en esta PC)", t, p)
                 v.spacer("g1", .Hug, .Fixed { pt: 8.0 })
                 cfg_field_label(mut v, "l-addr", "DIRECCIÓN", t, p)
                 v.spacer("g2", .Hug, .Fixed { pt: 4.0 })
@@ -2434,7 +2542,7 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
                 v.spacer("g3", .Hug, .Fixed { pt: 8.0 })
                 v.row("addr-btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     poraui.button(mut v, "cfg-copy", "Copiar link", t, poraui.Button { variant: .Primary, size: .Md, min_height: 40.0, icon: .Some(.Copy) }, .CfgCopyLink)
-                    poraui.button(mut v, "cfg-open", "Abrir", t, poraui.Button { variant: .Outline, size: .Md, min_height: 40.0 }, .CfgOpenLink)
+                    poraui.button(mut v, "cfg-open", "Probar API", t, poraui.Button { variant: .Outline, size: .Md, min_height: 40.0 }, .CfgOpenLink)
                 }
                 v.spacer("g4", .Hug, .Fixed { pt: 6.0 })
                 poraui.separator(mut v, "sep-ts", .Horizontal, t)
@@ -2447,7 +2555,7 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
                     dot_chip(mut v, "ts-chip", "Conectado", p.emerald_bright, p.emerald_soft, p.emerald, p, t)
                 }
                 v.spacer("g6", .Hug, .Fixed { pt: 10.0 })
-                label(mut v, "hint", "Consejo: agregá esta URL a la pantalla de inicio de tu celular.", t, 11.5, ui.FACE_REGULAR, p.ink3)
+                label(mut v, "hint", "Consejo: usá esta URL con curl o un cliente de la API; el servidor no sirve la UI.", t, 11.5, ui.FACE_REGULAR, p.ink3)
             }
             panel(mut v, "cfg-data", p, t, true, 22.0, 2.0, false) { mut v =>
                 cfg_card_head(mut v, "Datos y respaldo", "Tus datos viven solo en esta compu. Exportalos cuando quieras.", t, p)
@@ -2559,7 +2667,9 @@ priv fn draw_notifs(s: Model, mut v: ui.View<Msg>) {
     v.grid("notifs-grid", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }, cols) { mut v =>
         // bandeja: avisos reales de data.notifications, del más nuevo al más viejo
         panel(mut v, "notif-list", p, t, true, 22.0, 4.0, true) { mut v =>
-            cfg_card_head(mut v, "Bandeja de avisos", "${list.len()} avisos · ${unread} sin leer", t, p)
+            let a_total = anim_u64(mut v, "notif-total", list.len(), motion.SETTLE)
+            let a_unread = anim_u64(mut v, "notif-unread-list", unread, motion.SETTLE)
+            cfg_card_head(mut v, "Bandeja de avisos", "${a_total} avisos · ${a_unread} sin leer", t, p)
             v.spacer("gap", .Hug, .Fixed { pt: 6.0 })
             if list.len() == 0u64 {
                 v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
@@ -2610,6 +2720,37 @@ priv fn screen_name(sc: Screen) -> str {
     }
 }
 
+priv fn screen_key(sc: Screen) -> str {
+    match sc {
+        .Hoy => "hoy",
+        .Calendario => "calendario",
+        .Metas => "metas",
+        .Habitos => "habitos",
+        .Reset => "reset",
+        .Vision => "vision",
+        .Money => "money",
+        .Health => "health",
+        .Config => "config",
+        .Notifs => "notifs",
+    }
+}
+
+/// Índice del ítem activo en el sidebar (0..8), o -1 si la pantalla no está en la lista (Notificaciones).
+priv fn nav_index(sc: Screen) -> i64 {
+    match sc {
+        .Hoy => 0i64,
+        .Calendario => 1i64,
+        .Metas => 2i64,
+        .Habitos => 3i64,
+        .Reset => 4i64,
+        .Vision => 5i64,
+        .Money => 6i64,
+        .Health => 7i64,
+        .Config => 8i64,
+        .Notifs => -1i64,
+    }
+}
+
 priv fn draw(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let p = pal_acc(t.is_dark(), s.data.settings.accent)
@@ -2625,18 +2766,25 @@ priv fn draw(s: Model, mut v: ui.View<Msg>) {
                 gap: 12.0,
                 pad: ui.Insets { left: 0.0, top: 2.0, right: 6.0, bottom: 0.0 },
             }) { mut v =>
-                header(s, mut v)
-                match s.screen {
-                    .Hoy => draw_hoy(s, mut v),
-                    .Metas => draw_metas(s, mut v),
-                    .Calendario => draw_calendario(s, mut v),
-                    .Habitos => draw_habitos(s, mut v),
-                    .Reset => draw_reset(s, mut v),
-                    .Vision => draw_vision(s, mut v),
-                    .Money => draw_money(s, mut v),
-                    .Health => draw_health(s, mut v),
-                    .Config => draw_config(s, mut v),
-                    .Notifs => draw_notifs(s, mut v),
+                let sk = screen_key(s.screen)
+                let head_st = ui.Style { fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.GLIDE.enter) }
+                v.col("header-${sk}", ui.Box { w: .Fill, h: .Hug, style: v.style(head_st) }) { mut v =>
+                    header(s, mut v)
+                }
+                let page_st = ui.Style { fade_enter: true, fade_exit: true, enter_dy: 10.0, transition: .Curve(motion.GLIDE.enter) }
+                v.col("page-${sk}", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: v.style(page_st) }) { mut v =>
+                    match s.screen {
+                        .Hoy => draw_hoy(s, mut v),
+                        .Metas => draw_metas(s, mut v),
+                        .Calendario => draw_calendario(s, mut v),
+                        .Habitos => draw_habitos(s, mut v),
+                        .Reset => draw_reset(s, mut v),
+                        .Vision => draw_vision(s, mut v),
+                        .Money => draw_money(s, mut v),
+                        .Health => draw_health(s, mut v),
+                        .Config => draw_config(s, mut v),
+                        .Notifs => draw_notifs(s, mut v),
+                    }
                 }
             }
         }
@@ -2645,7 +2793,11 @@ priv fn draw(s: Model, mut v: ui.View<Msg>) {
 
 priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     match move msg {
-        .Nav(sc) => { s.screen = sc }
+        .Nav(sc) => {
+            s.screen = sc
+            let ix = nav_index(sc)
+            if ix >= 0 { s.nav_last = ix }
+        }
         .HabitToggle(id) => {
             let day = s.today
             pumpum.domain.habit_toggle(mut s.data, pumpum.domain.HabitToggle { habit_id: id, date: day.clone() })
@@ -2669,7 +2821,7 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             if pumpum.domain.focus_priority(s.data, s.today) is .None {
                 let text = match pumpum.domain.pending_task_text(s.data) {
                     .Some(t) => t,
-                    .None => "Terminar la presentación del proyecto",
+                    .None => "Mi prioridad de hoy",
                 }
                 let day = s.today
                 pumpum.domain.focus_add(mut s.data, pumpum.domain.FocusAdd { date: day.clone(), text: text.clone(), priority: true })
@@ -2940,7 +3092,7 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             s.cfg_msg = if ok { "Link copiado al portapapeles" } else { "No se pudo copiar el link" }
         }
         .CfgOpenLink => {
-            let url = pumpum.domain.public_url()
+            let url = "${pumpum.domain.public_url()}/api/health"
             let cmd = std.sys.Command {
                 program: "powershell.exe",
                 args: ["-NoProfile", "-WindowStyle", "Hidden", "-Command", "Start-Process '${url}'"],
@@ -2955,7 +3107,7 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
                 .Ok(_) => true,
                 .Err(_) => false,
             }
-            s.cfg_msg = if ok { "Link abierto en el navegador" } else { "No se pudo abrir el link" }
+            s.cfg_msg = if ok { "API abierta en el navegador (/api/health)" } else { "No se pudo abrir el link" }
         }
         .CfgUpdateCheck => {
             let info = pumpum.domain.check_update()
@@ -3114,8 +3266,8 @@ pub fn main() -> u8 {
         let cal_month = pumpum.domain.month_of(today)
         let cal_sel = today.clone()
         let rst_month = pumpum.domain.month_of(today)
-        let data = load_data()
         let headless = headless_render()
+        let data = if headless && !(std.sys.Fs.exists(pumpum.domain.data_file()) ?? false) { pumpum.domain.seed_data() } else { load_data() }
         // recordatorios al cargar: check_due + persistencia + toast si hay novedades
         if !headless {
             let (due_today, due_hm) = pumpum.domain.local_today_hm()
@@ -3139,6 +3291,7 @@ pub fn main() -> u8 {
         let model = Model {
             data,
             screen,
+            nav_last: if nav_index(screen) >= 0 { nav_index(screen) } else { 0i64 },
             theme: make_theme(dark, accent0),
             today,
             quick: "",

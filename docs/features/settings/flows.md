@@ -104,7 +104,7 @@ sequenceDiagram
 | `Msg.CfgLangCycle` | `language = next_language(language)` y guarda | `app/main.blood:on`, `domain.blood:next_language` |
 | `Msg.CfgAccent(tone)` | `settings.accent = tone`, rehace el tema (`make_theme`) y guarda | `app/main.blood:on`, `domain.blood:accent_key` |
 | `Msg.CfgCopyLink` | Copia `public_url()` al portapapeles; muestra `Link copiado al portapapeles` o `No se pudo copiar el link` | `app/main.blood:on` |
-| `Msg.CfgOpenLink` | Abre `public_url()` en el navegador del sistema; muestra `Link abierto en el navegador` o `No se pudo abrir el link` | `app/main.blood:on` |
+| `Msg.CfgOpenLink` | Abre `${public_url()}/api/health` en el navegador del sistema; muestra `API abierta en el navegador (/api/health)` o `No se pudo abrir el link` | `app/main.blood:on` |
 
 ## Open questions
 

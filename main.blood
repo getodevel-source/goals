@@ -80,7 +80,7 @@ pub struct SystemInfo {
 priv fn load_data() -> pumpum.domain.AppData needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let path = pumpum.domain.data_file()
     let exists = std.sys.Fs.exists(path) ?? false
-    if !exists { return pumpum.domain.default_data() }
+    if !exists { return pumpum.domain.empty_data() }
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => {
             let _ = std.sys.Stdio.eprintln("Goals: no se pudo leer data/goals.json; se usa el estado inicial")
@@ -104,7 +104,7 @@ priv fn load_data() -> pumpum.domain.AppData needs { std.sys.Fs, std.sys.Env, st
             } else {
                 "Goals: data/goals.json tenía un formato viejo o inválido; se arranca con el estado inicial"
             })
-            pumpum.domain.default_data()
+            pumpum.domain.empty_data()
         },
     }
 }

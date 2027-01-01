@@ -17,8 +17,8 @@ Struct en `domain.blood:Settings`; defaults en `default_settings()`. Se persiste
 
 | Campo | Tipo | Default | Efecto en la app | Escrito por |
 |---|---|---|---|---|
-| `name` | `str` | `"Kanna"` | Saludo de Hoy e inicial del avatar (`initial_of`) | `CfgSaveProfile` |
-| `word` | `str` | `"Optimista"` | "Tu palabra para {year}" | `CfgSaveProfile` |
+| `name` | `str` | `""` | Saludo de Hoy (fallback "Buenas tardes") y nombre del sidebar ("Tu perfil" si está vacío); inicial del avatar (`initial_of`, `"?"` si está vacío) | `CfgSaveProfile` |
+| `word` | `str` | `""` | "Tu palabra para {year}"; vacío muestra la invitación a configurarlo | `CfgSaveProfile` |
 | `year` | `u64` | `2027` | Año mostrado en Hoy, Metas y Visión | `CfgSaveProfile` |
 | `accent` | `str` | `"summit"` | Acento del tema vía `accent_key` (normaliza `summit` → `violet`, desconocido → `violet`) | `CfgAccent` |
 | `autostart` | `bool` | `false` | Refleja `Goals.vbs`; se aplica con `autostart_apply` | `CfgAutostart` |
@@ -33,7 +33,7 @@ Struct en `domain.blood:Settings`; defaults en `default_settings()`. Se persiste
 | `NotifySettings` | `AppData.notify` | switches de Notificaciones / `POST /api/notify/settings` | ver [Notificaciones — datos](../notifications/data.md) |
 | Respaldo | `<home>/data/goals.export.json` | `export_backup(data)` | copia completa del `AppData`; `import_backup()` lo lee y valida |
 | `Goals.vbs` | `%APPDATA%/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs` | `autostart_apply(true)` (renombra a `.off` al desactivar) | lanza `GOALS_EXE` o `exe_dir()/goals.exe` oculto |
-| URL pública | — | `public_url()` = `GOALS_PUBLIC_URL` o `https://geto-1.taile47ce8.ts.net:8444` | la muestra la card de acceso desde el celular |
+| URL pública | - | `public_url()` = `GOALS_PUBLIC_URL` o `https://geto-1.taile47ce8.ts.net:8444` | la muestra la card API por Tailscale |
 | Tema oscuro | `Model.theme` (memoria) | `CfgDarkToggle` | no se persiste |
 | Versión | `domain.blood:APP_VERSION` | — | chip de versión y comparación de actualizaciones |
 

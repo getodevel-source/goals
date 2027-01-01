@@ -18,7 +18,7 @@ status: current
 
 Goals es un planner personal local para Windows 10/11 x86-64: un único dueño organiza su día, metas, hábitos, calendario, finanzas y bienestar en una app instalada en su PC (`README.md:3`). El sistema es **100% Blood**: una app nativa de escritorio con PoraUI sobre `pkg/ui` (`app/main.blood`, namespace `pumpum.app`, entry `pumpum.app.main`), un servidor local de API JSON (`main.blood`, namespace `pumpum`, entry `pumpum.main`, `package.blood:2-4`), un dominio compartido (`domain.blood`, `pumpum.domain`), un lanzador (`desktop/goals_launcher.blood`, `pumpum.launcher`) y una herramienta de release (`tools/release.blood`, `pumpum.release`). Todo el estado persiste en un JSON local (`<home>/data/goals.json`, `domain.blood:data_file`). La API JSON puede consultarse por Tailscale; la vieja UI web para el celular ya no existe.
 
-El modelo de datos, la semilla, las mutaciones puras, los recordatorios, el toast nativo, el autostart y el actualizador viven en `domain.blood` (namespace `pumpum.domain`), compartidos por la API, la app nativa y los tests (`domain.blood:3-5`). La app nativa lee y escribe el mismo `data/goals.json` (`app/main.blood:load_data`, `save_data`); la API sirve JSON y mantiene los recordatorios con su `Ticker`.
+El modelo de datos, el estado vacío (`empty_data`) y el fixture de ejemplo (`seed_data`), las mutaciones puras, los recordatorios, el toast nativo, el autostart y el actualizador viven en `domain.blood` (namespace `pumpum.domain`), compartidos por la API, la app nativa y los tests (`domain.blood:3-5`). La app nativa lee y escribe el mismo `data/goals.json` (`app/main.blood:load_data`, `save_data`); la API sirve JSON y mantiene los recordatorios con su `Ticker`.
 
 ```mermaid
 flowchart LR

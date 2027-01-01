@@ -62,8 +62,8 @@ blood build pumpum.launcher.main -o .\GoalsDesktop.exe
 - `GET http://127.0.0.1:8787/api/health` devuelve `{"ok":true}` con status 200 (`main.blood:handle`).
 - La app nativa abre en 1440×988 con la pantalla Hoy y lee `data/goals.json` (`app/main.blood:load_data`).
 - `GET http://127.0.0.1:8787/api/system` devuelve `version`, `data_path`, `port`, `public_url`, `pin_required` (`main.blood:SystemInfo`, `main.blood:system_info`).
-- Datos: en el primer arranque, si no existe `<home>/data/goals.json`, se usa `default_data()` (`domain.blood:default_data`) y se persiste en la primera mutación (`main.blood:persist_encoded`).
-- Si `data/goals.json` existe pero no decodifica como `AppData`, la API lo renombra a `data/goals.old.json` (si el rename funciona) y arranca con la semilla; se loguea por stderr (`main.blood:load_data`).
+- Datos: en el primer arranque, si no existe `<home>/data/goals.json`, tanto la API como la app usan `empty_data()` (`domain.blood:empty_data`) y se persiste en la primera mutación (`main.blood:persist_encoded` / `app/main.blood:save_data`).
+- Si `data/goals.json` existe pero no decodifica como `AppData`, la API y la app lo renombran a `data/goals.old.json` (si el rename funciona) y arrancan con `empty_data()`; se loguea por stderr (`main.blood:load_data`, `app/main.blood:load_data`).
 - Renders headless de la app (no persisten ni corren recordatorios):
 
 ```powershell

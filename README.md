@@ -2,7 +2,7 @@
 
 Planner personal, simple y en español latinoamericano. Una app de escritorio para Windows hecha para regalar: organiza el día, las metas, los hábitos, las finanzas y el bienestar en un solo lugar. **Todo el repo es Blood**: la interfaz nativa de escritorio (PoraUI sobre `pkg/ui`), el servidor de API JSON, el dominio compartido, el lanzador de escritorio y la herramienta de release.
 
-> Última versión: [v0.3.2](https://github.com/getodevel-source/goals/releases/latest) · Windows 10/11 x86-64 · datos 100% locales
+> Última versión: [v0.4.2](https://github.com/getodevel-source/goals/releases/latest) · Windows 10/11 x86-64 · datos 100% locales
 
 ## Qué es
 
@@ -30,7 +30,7 @@ Las 9 pantallas más Notificaciones están implementadas en `app/main.blood` (`n
 | **Visión** | `app/screenshots/vision.png` | Vision board del año: tiles por tono con etiqueta y borrado, panel de alta con 6 tonos. |
 | **Money** | `app/screenshots/money.png` | Ingresos, gastos y ahorro del mes, movimientos, desglose por categoría y meta de ahorro. |
 | **Health** | `app/screenshots/health.png` | Agua (vasos clickeables), sueño de la semana, ánimo, peso y nota del día. |
-| **Configuración** | `app/screenshots/configuracion.png` | Perfil, inicio con Windows, PIN, tema oscuro, acceso desde el celular (URL Tailscale), respaldo export/import, idioma, 5 acentos y actualizaciones. |
+| **Configuración** | `app/screenshots/configuracion.png` | Perfil, inicio con Windows, PIN, tema oscuro, acceso por API Tailscale (URL, copiar/probar), respaldo export/import, idioma, 5 acentos y actualizaciones. |
 | **Notificaciones** | `app/screenshots/notificaciones.png` | Bandeja real (marcar leídas / limpiar / probar) y panel de Recordatorios con switches. |
 
 ### Deltas de fidelidad respecto de los frames Doop
@@ -64,8 +64,8 @@ Ventajas que aparecieron al escribir Goals 100% en Blood:
 ## Arquitectura
 
 ```
-package.blood          Paquete pumpum 0.3.2: deps http + ui/ui.app + poraui*, ícono assets/goals.ico
-domain.blood           Dominio compartido (pumpum.domain): structs AppData, semilla, mutaciones puras,
+package.blood          Paquete pumpum 0.4.2: deps http + ui/ui.app + poraui* + motion, ícono assets/goals.ico
+domain.blood           Dominio compartido (pumpum.domain): structs AppData, estado vacío, fixture de ejemplo, mutaciones puras,
                        paths (data_home/data_file), recordatorios (check_due), toast WinRT inline,
                        autostart, respaldo, acentos, APP_VERSION y actualizador
 main.blood             API JSON (pumpum.main): http.App con 35 rutas /api/*, gate de PIN, Ticker 15 s
@@ -83,7 +83,7 @@ data/goals.json        Estado persistido (escritura atómica con write_atomic)
 ```
 
 - **Dominio único**: `domain.blood` es la única fuente de structs, mutaciones y derivados; lo usan la app nativa, la API y los tests. Cada mutación devuelve el `AppData` completo.
-- **Persistencia**: `<home>/data/goals.json` con `write_atomic`, donde `<home>` = `GOALS_HOME` o la carpeta del ejecutable. Si el JSON no decodifica, el servidor lo renombra a `data/goals.old.json` y arranca con la semilla.
+- **Persistencia**: `<home>/data/goals.json` con `write_atomic`, donde `<home>` = `GOALS_HOME` o la carpeta del ejecutable. Un arranque sin archivo parte de `empty_data()` (sin datos ni perfil, tanto en la API como en la app); si el JSON no decodifica, se renombra a `data/goals.old.json` y se arranca vacío.
 - **API**: `layer App.Goals: http.App, Ticker` con `Shared<Mutex<AppData>>`, `PORT = 8787`, `http.ANY_ADDR` y tick de 15 s. Cualquier ruta fuera de `/api/*` responde `404 {"error": "not found"}`.
 - **PIN opcional**: si está activo, todas las rutas `/api/*` salvo `/api/health` piden el header `x-goals-pin`.
 - **Recordatorios**: `check_due` corre en el `Ticker` de la API y cada 15 s en la app (`Shell.every`); en render headless no corre ni persiste.
@@ -139,7 +139,7 @@ Cada render se guarda como PNG 1440×988@2x en `app/screenshots/<pantalla>.png` 
 
 ## Descargar e instalar
 
-1. Descargar [`Goals-0.3.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo (trae `goals.exe`, `GoalsApp.exe`, `GoalsDesktop.exe`, `README.md` y `VERSION`).
+1. Descargar [`Goals-0.4.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo (trae `goals.exe`, `GoalsApp.exe`, `GoalsDesktop.exe`, `README.md` y `VERSION`).
 2. Abrir `GoalsDesktop.exe`: arranca la API si hace falta y abre la app nativa. No requiere navegador ni runtime.
 3. Requisitos: Windows 10/11 x86-64.
 
