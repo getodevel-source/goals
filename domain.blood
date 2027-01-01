@@ -1654,3 +1654,269 @@ pub fn show_windows_toast(title: str, body: str) -> bool needs { std.sys.Process
     }
     sent
 }
+
+// ---------------- actualizador (releases de GitHub, sin archivos .ps1) ----------------
+pub const UPDATE_REPO: str = "getodevel-source/goals"
+
+@derive(std.Json)
+pub struct UpdateInfo {
+    pub current: str,
+    pub latest: str,
+    pub available: bool,
+    pub url: str,
+    pub notes: str,
+    pub error: str,
+}
+
+/// Nombre del zip que publica cada release de GitHub.
+pub fn update_asset_name(version: str) -> str {
+    "Goals-${version}-windows-x86_64.zip"
+}
+
+/// URL de descarga del zip de la release `version`.
+pub fn update_zip_url(version: str) -> str {
+    "https://github.com/${UPDATE_REPO}/releases/download/v${version}/${update_asset_name(version)}"
+}
+
+/// URL del SHA256SUMS.txt de la release `version`.
+pub fn update_sums_url(version: str) -> str {
+    "https://github.com/${UPDATE_REPO}/releases/download/v${version}/SHA256SUMS.txt"
+}
+
+/// Tag de release ("vX.Y.Z") a partir de la URL efectiva del redirect de github.com.
+/// Vacío si la URL no apunta a una release de este repo.
+pub fn release_tag_from_url(raw: str) -> str {
+    let prefix = "https://github.com/${UPDATE_REPO}/releases/tag/"
+    let t = raw.trim()
+    if !t.starts_with(prefix) { return "" }
+    t[prefix.len()..].trim().clone()
+}
+
+/// Parte `idx` (0, 1, 2) de una versión con puntos; ausente o sin dígitos vale 0.
+priv fn version_part(v: str, idx: u64) -> u64 {
+    let part: u64 = 0u64
+    let cur: u64 = 0u64
+    let i: u64 = 0u64
+    while i < v.len() {
+        let b = v.byte(i)
+        if b == '.' {
+            if cur == idx { return part }
+            cur += 1u64
+            part = 0u64
+        } else if b >= '0' && b <= '9' {
+            part = part * 10u64 + (b - '0').to_u64()
+        }
+        i += 1u64
+    }
+    if cur == idx { part } else { 0u64 }
+}
+
+/// true si `latest` es más nueva que `current`, comparando X.Y.Z como números
+/// (0.10.0 es más nueva que 0.9.0). Vacía o igual → false.
+pub fn version_newer(latest: str, current: str) -> bool {
+    let a = latest.trim()
+    let b = current.trim()
+    if a.len() == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < 3u64 {
+        let pa = version_part(a, i)
+        let pb = version_part(b, i)
+        if pa > pb { return true }
+        if pa < pb { return false }
+        i += 1u64
+    }
+    false
+}
+
+/// Hash SHA-256 de `filename` según un SHA256SUMS.txt (`<64 hex>  <archivo>` por línea).
+pub fn expected_sha_for(sums: str, filename: str) -> str {
+    for line in sums.lines() {
+        let t = line.trim()
+        if t.len() > 66u64 {
+            let name = t[66..].trim()
+            if name == filename { return t[0..64].clone() }
+        }
+    }
+    ""
+}
+
+/// Nombre de proceso que Windows usa para un ejecutable ("GoalsApp.exe" → "GoalsApp").
+pub fn process_name_of(exe: str) -> str {
+    if exe.ends_with(".exe") || exe.ends_with(".EXE") { exe[0..exe.len() - 4u64].clone() } else { exe.clone() }
+}
+
+/// Script PowerShell inline que aplica una actualización ya extraída: espera a que el
+/// proceso `exe` termine, lo cierra si sigue vivo, copia los archivos de `source` sobre la
+/// carpeta `dest` y relanza la app. Va por `powershell.exe -Command`, sin escribir ningún
+/// .ps1 en disco; sólo usa comillas simples (escapadas) para que `-Command` no las cambie.
+pub fn update_apply_script(source: str, dest: str, exe: str) -> str {
+    let src = ps_single_quote(source)
+    let dst = ps_single_quote(dest)
+    let name = ps_single_quote(process_name_of(exe))
+    let target = ps_single_quote(exe)
+    "$$ErrorActionPreference = 'SilentlyContinue'; for ($$i = 0; $$i -lt 10; $$i++) { if (-not (Get-Process -Name '${name}')) { break }; Start-Sleep -Milliseconds 100 }; Get-Process -Name '${name}' | Stop-Process -Force; Start-Sleep -Milliseconds 900; Copy-Item -Recurse -Force -Path (Join-Path '${src}' '*') -Destination '${dst}'; Start-Process -FilePath (Join-Path '${dst}' '${target}') -WorkingDirectory '${dst}' -WindowStyle Hidden"
+}
+
+/// Devuelve el tag de la última release usando el redirect de github.com (sin API, sin rate limit).
+priv fn gh_latest_tag() -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "20", "-H", "Cache-Control: no-cache", "-o", "NUL", "-w", "%{url_effective}", "https://github.com/${UPDATE_REPO}/releases/latest"],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Null,
+        timeout_ns: 30_000_000_000,
+        raw_win_args: .None,
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code: 0 }) {
+        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
+    }
+    let tag = release_tag_from_url(out.stdout)
+    if tag.len() == 0u64 {
+        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
+    }
+    tag
+}
+
+/// Consulta la última release publicada. Nunca falla: los errores de red vuelven en `error`.
+pub fn check_update() -> UpdateInfo needs { std.sys.Process } {
+    match (try gh_latest_tag()) {
+        .Ok(tag) => {
+            let latest = if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
+            UpdateInfo {
+                current: APP_VERSION.clone(),
+                latest: latest.clone(),
+                available: version_newer(latest, APP_VERSION),
+                url: update_zip_url(latest),
+                notes: "",
+                error: "",
+            }
+        }
+        .Err(_) => UpdateInfo { current: APP_VERSION.clone(), latest: APP_VERSION.clone(), available: false, url: "", notes: "", error: "No se pudo consultar GitHub (revisá la conexión)." },
+    }
+}
+
+/// SHA-256 en hex de un archivo (vacío si no se puede leer).
+priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
+    let digest = std.crypto.sha256(bytes.view_of())
+    std.enc.hex_str(digest)
+}
+
+/// Descarga la última release, verifica su SHA-256, la descomprime con tar.exe y lanza el
+/// aplicador inline que reinicia `exe` desde la carpeta de instalación.
+pub fn install_update_restarting(exe: str) -> UpdateInfo needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let info = check_update()
+    if !info.available || info.url.len() == 0 {
+        return info
+    }
+    let dir = "${data_home()}/data/updates/${info.latest}"
+    let dir_ok = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo crear la carpeta de actualización"); false } }
+    if !dir_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar la carpeta de la actualización." }
+    }
+    let zip_path = "${dir}/Goals.zip"
+    let dl = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "180", "-o", zip_path.clone(), info.url.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 200_000_000_000,
+        raw_win_args: .None,
+    }
+    let dl_ok = match (try std.sys.Process.run_status(dl)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !dl_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descargar la actualización." }
+    }
+    // SHA256SUMS.txt de la release
+    let sums_path = "${dir}/SHA256SUMS.txt"
+    let asset_name = update_asset_name(info.latest)
+    let sums_cmd = std.sys.Command {
+        program: "curl.exe",
+        args: ["-fsSL", "--max-time", "30", "-o", sums_path.clone(), update_sums_url(info.latest)],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 40_000_000_000,
+        raw_win_args: .None,
+    }
+    let sums_ok = match (try std.sys.Process.run_status(sums_cmd)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !sums_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (falta SHA256SUMS)." }
+    }
+    let sums_opt: std.Option<str> = try { .Some(std.sys.Fs.read_text(sums_path)?) } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo leer SHA256SUMS.txt"); .None } }
+    let sums_text = match sums_opt {
+        .Some(t) => t,
+        .None => { return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (no se pudo leer SHA256SUMS)." } },
+    }
+    let expected = expected_sha_for(sums_text, asset_name)
+    let actual = sha256_file(zip_path)
+    if expected.len() != 64 || expected != actual {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "La verificación SHA-256 falló; no se instaló." }
+    }
+    // extraer con tar.exe (bsdtar lee zip)
+    let extract = std.sys.Command {
+        program: "tar.exe",
+        args: ["-xf", zip_path.clone(), "-C", dir.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 60_000_000_000,
+        raw_win_args: .None,
+    }
+    let ex_ok = match (try std.sys.Process.run_status(extract)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !ex_ok {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descomprimir la actualización." }
+    }
+    // aplicador inline: espera a que el proceso actual termine, copia y relanza la app
+    let home = data_home()
+    let apply_cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", update_apply_script(dir, home, exe)],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 0,
+        raw_win_args: .None,
+    }
+    // detached: la respuesta vuelve enseguida y el aplicador corre en segundo plano
+    let launched = match (try std.sys.spawn_io(apply_cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })) {
+        .Ok(child) => match std.sys.IoChild.detach(move child) {
+            std.Result.Ok { value } => {
+                let _ = value
+                true
+            },
+            std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
+                std.sys.IoChild.abort(move leftover)
+                let _ = error
+                false
+            },
+        },
+        .Err(_) => false,
+    }
+    if !launched {
+        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo iniciar la instalación." }
+    }
+    UpdateInfo { current: info.current, latest: info.latest, available: false, url: info.url, notes: info.notes, error: "" }
+}
+
+/// Actualiza el servidor JSON: al aplicar reinicia goals.exe.
+pub fn install_update() -> UpdateInfo needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    install_update_restarting("goals.exe")
+}

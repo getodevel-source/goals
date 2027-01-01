@@ -811,3 +811,79 @@ test "notificaciones: leer una, leer todas, ordenar por id y limpiar la bandeja"
     assert pumpum.domain.notif_time_label("2026-12-30 09:00", "2027-01-01") == "30 dic · 09:00"
     assert pumpum.domain.notif_time_label("", "2027-01-01") == "Reciente"
 }
+
+test "actualizador: comparación de versiones, URLs de release y parseo de SHA256SUMS" {
+    // comparación numérica X.Y.Z (no lexicográfica)
+    assert pumpum.domain.version_newer("0.3.3", "0.3.2")
+    assert pumpum.domain.version_newer("0.4.0", "0.3.9")
+    assert pumpum.domain.version_newer("1.0.0", "0.9.9")
+    assert pumpum.domain.version_newer("0.10.0", "0.9.0")
+    assert pumpum.domain.version_newer("0.3.10", "0.3.9")
+    assert pumpum.domain.version_newer("1.0", "0.9.9")
+    assert !pumpum.domain.version_newer("0.3.2", "0.3.2")
+    assert !pumpum.domain.version_newer("0.3.1", "0.3.2")
+    assert !pumpum.domain.version_newer("0.9.0", "0.10.0")
+    assert !pumpum.domain.version_newer("0.3.0", "0.3")
+    assert !pumpum.domain.version_newer("", "0.3.2")
+    assert !pumpum.domain.version_newer("   ", "0.3.2")
+    // la versión actual del dominio nunca es más nueva que sí misma
+    assert !pumpum.domain.version_newer(pumpum.domain.APP_VERSION, pumpum.domain.APP_VERSION)
+
+    // nombres y URLs de la release de GitHub
+    assert pumpum.domain.update_asset_name("0.3.3") == "Goals-0.3.3-windows-x86_64.zip"
+    assert pumpum.domain.update_zip_url("0.3.3") == "https://github.com/getodevel-source/goals/releases/download/v0.3.3/Goals-0.3.3-windows-x86_64.zip"
+    assert pumpum.domain.update_sums_url("0.3.3") == "https://github.com/getodevel-source/goals/releases/download/v0.3.3/SHA256SUMS.txt"
+
+    // tag de la release a partir de la URL efectiva del redirect de github.com
+    assert pumpum.domain.release_tag_from_url("https://github.com/getodevel-source/goals/releases/tag/v0.3.3") == "v0.3.3"
+    assert pumpum.domain.release_tag_from_url("https://github.com/getodevel-source/goals/releases/tag/v1.0.0\n") == "v1.0.0"
+    assert pumpum.domain.release_tag_from_url("https://github.com/otro/repo/releases/tag/v1.0.0") == ""
+    assert pumpum.domain.release_tag_from_url("https://github.com/getodevel-source/goals/releases") == ""
+    assert pumpum.domain.release_tag_from_url("") == ""
+
+    // SHA256SUMS.txt: `<64 hex>  <archivo>` por línea (formato de build-release)
+    let h1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let h2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let sums = "${h1}  Goals-0.3.3-windows-x86_64.zip\n${h2}  Goals-0.3.2-windows-x86_64.zip\n"
+    assert pumpum.domain.expected_sha_for(sums, "Goals-0.3.3-windows-x86_64.zip") == h1
+    assert pumpum.domain.expected_sha_for(sums, "Goals-0.3.2-windows-x86_64.zip") == h2
+    assert pumpum.domain.expected_sha_for(sums, "Goals-0.9.9-windows-x86_64.zip") == ""
+    assert pumpum.domain.expected_sha_for("", "Goals-0.3.3-windows-x86_64.zip") == ""
+    // una línea cortada o basura no se confunde con un hash
+    assert pumpum.domain.expected_sha_for("${h1}\n", "Goals-0.3.3-windows-x86_64.zip") == ""
+    assert pumpum.domain.expected_sha_for("no-es-un-hash  Goals-0.3.3-windows-x86_64.zip\n", "Goals-0.3.3-windows-x86_64.zip") == ""
+}
+
+test "actualizador: el aplicador inline no escribe .ps1 y reinicia el ejecutable correcto" {
+    // nombre de proceso de Windows: sin extensión .exe
+    assert pumpum.domain.process_name_of("GoalsApp.exe") == "GoalsApp"
+    assert pumpum.domain.process_name_of("goals.exe") == "goals"
+    assert pumpum.domain.process_name_of("GoalsDesktop.EXE") == "GoalsDesktop"
+    assert pumpum.domain.process_name_of("binario") == "binario"
+
+    let script = pumpum.domain.update_apply_script("C:/Goals/data/updates/0.3.3", "C:/Goals", "GoalsApp.exe")
+    // espera a que el proceso termine y, si sigue vivo, lo cierra
+    assert script.contains("Get-Process -Name 'GoalsApp'")
+    assert script.contains("Stop-Process -Force")
+    assert script.contains("Start-Sleep -Milliseconds")
+    // copia los archivos extraídos sobre la carpeta de instalación
+    assert script.contains("Copy-Item -Recurse -Force -Path (Join-Path 'C:/Goals/data/updates/0.3.3' '*')")
+    assert script.contains("-Destination 'C:/Goals'")
+    // relanza la app desde la carpeta de instalación
+    assert script.contains("Start-Process -FilePath (Join-Path 'C:/Goals' 'GoalsApp.exe')")
+    assert script.contains("-WorkingDirectory 'C:/Goals'")
+    assert script.contains("-WindowStyle Hidden")
+    // sin archivos .ps1 ni comillas dobles que `-Command` reinterpretaría
+    assert !script.contains(".ps1")
+    assert !script.contains("\"")
+
+    // el servidor JSON se aplica con el mismo script pero reiniciando goals.exe
+    let srv = pumpum.domain.update_apply_script("C:/Goals/data/updates/0.3.3", "C:/Goals", "goals.exe")
+    assert srv.contains("Get-Process -Name 'goals'")
+    assert srv.contains("Start-Process -FilePath (Join-Path 'C:/Goals' 'goals.exe')")
+    assert !srv.contains("GoalsApp")
+
+    // las comillas simples de una ruta se escapan para PowerShell
+    let q = pumpum.domain.update_apply_script("C:/O'Brien/updates", "C:/Goals", "goals.exe")
+    assert q.contains("'C:/O''Brien/updates'")
+}

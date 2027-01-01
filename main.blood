@@ -6,9 +6,8 @@ namespace pumpum
 // (namespace pumpum.domain), compartidos con la app nativa (pumpum.app).
 
 const PORT: u16 = 8787
-const VERSION: str = "0.3.2"
 const PUBLIC_URL: str = "https://geto-1.taile47ce8.ts.net:8444"
-const UPDATE_REPO: str = "getodevel-source/goals"
+// La versión y el actualizador viven en pumpum.domain (domain.blood), compartidos con la app.
 
 // ---------------- routes ----------------
 const ROUTE_HEALTH: u32 = 1
@@ -74,197 +73,6 @@ pub struct SystemInfo {
     pub port: u16,
     pub public_url: str,
     pub pin_required: bool,
-}
-
-@derive(std.Json)
-pub struct UpdateInfo {
-    pub current: str,
-    pub latest: str,
-    pub available: bool,
-    pub url: str,
-    pub notes: str,
-    pub error: str,
-}
-
-/// Devuelve el tag de la última release usando el redirect de github.com (sin API, sin rate limit).
-priv fn gh_latest_tag() -> str needs { std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.Command {
-        program: "curl.exe",
-        args: ["-fsSL", "--max-time", "20", "-H", "Cache-Control: no-cache", "-o", "NUL", "-w", "%{url_effective}", "https://github.com/${UPDATE_REPO}/releases/latest"],
-        cwd: "",
-        env: .None,
-        stdout: .Capture,
-        stderr: .Null,
-        timeout_ns: 30_000_000_000,
-        raw_win_args: .None,
-    }
-    let out = std.sys.Process.run_status(cmd)?
-    if !(out.status is .Code { code: 0 }) {
-        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
-    }
-    let raw = out.stdout.trim()
-    let prefix = "https://github.com/${UPDATE_REPO}/releases/tag/"
-    if !raw.starts_with(prefix) {
-        fail std.sys.io(std.sys.IoKind.Other { code: 0 }, "github")
-    }
-    raw[prefix.len()..].trim().clone()
-}
-
-priv fn check_update() -> UpdateInfo needs { std.sys.Process } {
-    match (try gh_latest_tag()) {
-        .Ok(tag) => {
-            let latest = if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
-            UpdateInfo {
-                current: VERSION.clone(),
-                latest: latest.clone(),
-                available: latest.len() > 0 && latest != VERSION,
-                url: "https://github.com/${UPDATE_REPO}/releases/download/v${latest}/Goals-${latest}-windows-x86_64.zip",
-                notes: "",
-                error: "",
-            }
-        }
-        .Err(_) => UpdateInfo { current: VERSION.clone(), latest: VERSION.clone(), available: false, url: "", notes: "", error: "No se pudo consultar GitHub (revisá la conexión)." },
-    }
-}
-
-priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
-    let digest = std.crypto.sha256(bytes.view_of())
-    std.enc.hex_str(digest)
-}
-
-priv fn expected_sha_for(sums: str, filename: str) -> str {
-    for line in sums.lines() {
-        let t = line.trim()
-        if t.len() > 66 {
-            let name = t[66..].trim()
-            if name == filename { return t[0..64].clone() }
-        }
-    }
-    ""
-}
-
-/// Descarga la última release, verifica el SHA-256, la descomprime y lanza el aplicador.
-priv fn install_update() -> UpdateInfo needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let info = check_update()
-    if !info.available || info.url.len() == 0 {
-        return info
-    }
-    let dir = "${pumpum.domain.data_home()}/data/updates/${info.latest}"
-    let dir_ok = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo crear la carpeta de actualización"); false } }
-    if !dir_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar la carpeta de la actualización." }
-    }
-    let zip_path = "${dir}/Goals.zip"
-    let dl = std.sys.Command {
-        program: "curl.exe",
-        args: ["-fsSL", "--max-time", "180", "-o", zip_path.clone(), info.url.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 200_000_000_000,
-        raw_win_args: .None,
-    }
-    let dl_ok = match (try std.sys.Process.run_status(dl)) {
-        .Ok(o) => o.status is .Code { code: 0 },
-        .Err(_) => false,
-    }
-    if !dl_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descargar la actualización." }
-    }
-    // SHA256SUMS.txt de la release
-    let sums_path = "${dir}/SHA256SUMS.txt"
-    let asset_name = "Goals-${info.latest}-windows-x86_64.zip"
-    let sums_url = "https://github.com/${UPDATE_REPO}/releases/download/v${info.latest}/SHA256SUMS.txt"
-    let sums_cmd = std.sys.Command {
-        program: "curl.exe",
-        args: ["-fsSL", "--max-time", "30", "-o", sums_path.clone(), sums_url],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 40_000_000_000,
-        raw_win_args: .None,
-    }
-    let sums_ok = match (try std.sys.Process.run_status(sums_cmd)) {
-        .Ok(o) => o.status is .Code { code: 0 },
-        .Err(_) => false,
-    }
-    if !sums_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (falta SHA256SUMS)." }
-    }
-    let sums_opt: std.Option<str> = try { .Some(std.sys.Fs.read_text(sums_path)?) } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo leer SHA256SUMS.txt"); .None } }
-    let sums_text = match sums_opt {
-        .Some(t) => t,
-        .None => { return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo verificar la actualización (no se pudo leer SHA256SUMS)." } },
-    }
-    let expected = expected_sha_for(sums_text, asset_name)
-    let actual = sha256_file(zip_path)
-    if expected.len() != 64 || expected != actual {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "La verificación SHA-256 falló; no se instaló." }
-    }
-    // extraer con tar.exe (bsdtar lee zip)
-    let extract = std.sys.Command {
-        program: "tar.exe",
-        args: ["-xf", zip_path.clone(), "-C", dir.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 60_000_000_000,
-        raw_win_args: .None,
-    }
-    let ex_ok = match (try std.sys.Process.run_status(extract)) {
-        .Ok(o) => o.status is .Code { code: 0 },
-        .Err(_) => false,
-    }
-    if !ex_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descomprimir la actualización." }
-    }
-    // script aplicador: detiene el server, copia y lo vuelve a iniciar
-    let home = pumpum.domain.data_home()
-    let apply_path = "${home}/data/updates/apply-update.ps1"
-    let apply_script = r#"param([string]$Dest, [string]$Source)
-Start-Sleep -Milliseconds 700
-Get-Process goals -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 900
-Copy-Item -Recurse -Force (Join-Path $Source '*') $Dest
-Start-Process -FilePath (Join-Path $Dest 'goals.exe') -WorkingDirectory $Dest -WindowStyle Hidden
-"#
-    let write_ok = try { std.sys.Fs.write_atomic(apply_path, std.bytes.of_str(apply_script))?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo escribir apply-update.ps1"); false } }
-    if !write_ok {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar el instalador de la actualización." }
-    }
-    let apply_cmd = std.sys.Command {
-        program: "powershell.exe",
-        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", apply_path, "-Dest", home.clone(), "-Source", dir.clone()],
-        cwd: "",
-        env: .None,
-        stdout: .Null,
-        stderr: .Null,
-        timeout_ns: 0,
-        raw_win_args: .None,
-    }
-    // detached: la respuesta HTTP vuelve enseguida y el script aplica la actualización en segundo plano
-    let launched = match (try std.sys.spawn_io(apply_cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false, detached: false })) {
-        .Ok(child) => match std.sys.IoChild.detach(move child) {
-            std.Result.Ok { value } => {
-                let _ = value
-                true
-            },
-            std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
-                std.sys.IoChild.abort(move leftover)
-                let _ = error
-                false
-            },
-        },
-        .Err(_) => false,
-    }
-    if !launched {
-        return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo iniciar la instalación." }
-    }
-    UpdateInfo { current: info.current, latest: info.latest, available: false, url: info.url, notes: info.notes, error: "" }
 }
 
 // ---------------- persistencia ----------------
@@ -349,7 +157,7 @@ priv fn saved_response(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.
 
 priv fn system_info(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>) -> SystemInfo needs { std.sys.Env, std.sys.Process } {
     let (autostart, pin_required) = std.sync.Shared.with_mutex(state, { d => (d.settings.autostart, d.settings.pin_enabled && d.settings.pin.len() > 0) })
-    SystemInfo { autostart, version: VERSION, data_path: pumpum.domain.data_file(), port: PORT, public_url: PUBLIC_URL, pin_required }
+    SystemInfo { autostart, version: pumpum.domain.APP_VERSION.clone(), data_path: pumpum.domain.data_file(), port: PORT, public_url: PUBLIC_URL, pin_required }
 }
 
 priv fn static_response(req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -616,9 +424,9 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
                 }
                 .Err(m) => err_json(400, m),
             },
-            ROUTE_UPDATE_CHECK => http.Response.json(200, check_update()),
+            ROUTE_UPDATE_CHECK => http.Response.json(200, pumpum.domain.check_update()),
             ROUTE_UPDATE_INSTALL => match (decode_body<EmptyPayload>(req)) {
-                .Ok(_) => http.Response.json(200, install_update()),
+                .Ok(_) => http.Response.json(200, pumpum.domain.install_update()),
                 .Err(m) => err_json(400, m),
             },
             _ => err_json(404, "no existe"),

@@ -394,6 +394,8 @@ enum Msg {
     CfgImport
     CfgCopyLink
     CfgOpenLink
+    CfgUpdateCheck
+    CfgUpdateInstall
     NotifRead(u64)
     NotifReadAll
     NotifClear
@@ -452,6 +454,10 @@ struct Model {
     cfg_year: str = "",
     cfg_pin: str = "",
     cfg_msg: str = "",
+    upd_state: str = "",
+    upd_msg: str = "",
+    upd_latest: str = "",
+    upd_notes: str = "",
     public_url: str = "",
     he_saved_hm: str = "",
     headless: bool = false,
@@ -925,8 +931,12 @@ priv fn header(s: Model, mut v: ui.View<Msg>) {
                 dot_chip(mut v, "cfg-msg", s.cfg_msg.clone(), p.emerald_bright, p.emerald_soft, p.emerald, p, s.theme)
             }
             dot_chip(mut v, "cfg-version", "v${pumpum.domain.APP_VERSION}", p.accent, p.accent_soft, p.accent_deep, p, s.theme)
-            // La búsqueda e instalación real de actualizaciones llega en T8: control visible pero pendiente.
-            poraui.button(mut v, "cfg-update", "Buscar actualización (T8)", s.theme, poraui.Button { variant: .Outline, size: .Sm, min_height: 34.0, disabled: true, icon: .Some(.CloudDownload) }, .Noop)
+            // actualizador real (T8): busca la release y, si hay una nueva, ofrece instalarla
+            if s.upd_state == "available" {
+                poraui.button(mut v, "cfg-update", "Instalar actualización", s.theme, poraui.Button { variant: .Primary, size: .Sm, min_height: 34.0, icon: .Some(.CloudDownload) }, .CfgUpdateInstall)
+            } else {
+                poraui.button(mut v, "cfg-update", "Buscar actualización", s.theme, poraui.Button { variant: .Outline, size: .Sm, min_height: 34.0, icon: .Some(.CloudDownload) }, .CfgUpdateCheck)
+            }
         },
         .Notifs => header_screen(mut v, s, "TU BANDEJA", "Notificaciones", "Recordatorios, logros y avisos del sistema") { mut v =>
             let p = pal_acc(s.theme.is_dark(), s.data.settings.accent)
@@ -2310,6 +2320,19 @@ priv fn accent_swatch(mut v: ui.View<Msg>, key: str, tone: str, active: bool, p:
     v.describe(ui.READ_ONLY, tone)
 }
 
+/// Estado del actualizador que se muestra en la tarjeta de Configuración.
+priv fn upd_state_text(s: Model) -> str {
+    if s.upd_msg.is_empty() { "Sin comprobar: usá «Buscar actualización»" } else { s.upd_msg.clone() }
+}
+
+/// Color del texto de estado: error en rosa, novedad en acento, al día en verde.
+priv fn upd_state_col(s: Model, p: Pal) -> poraui.core.RgbaColor {
+    if s.upd_state == "error" { p.rose_strong }
+    else if s.upd_state == "available" { p.accent_deep }
+    else if s.upd_state == "uptodate" { p.emerald }
+    else { p.ink2 }
+}
+
 priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let p = pal_acc(t.is_dark(), s.data.settings.accent)
@@ -2379,6 +2402,25 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
                 cfg_switch_row(mut v, "row-theme", "Tema oscuro", "Usar la paleta oscura de Doop", t.is_dark(), p, t, .CfgDarkToggle)
                 v.spacer("gap-hint", .Hug, .Fixed { pt: 10.0 })
                 label(mut v, "hint", "Los cambios de esta tarjeta se aplican al instante y se guardan solos.", t, 11.5, ui.FACE_REGULAR, p.ink3)
+            }
+            panel(mut v, "cfg-upd", p, t, true, 22.0, 2.0, false) { mut v =>
+                cfg_card_head(mut v, "Actualizaciones", "Versión ${pumpum.domain.APP_VERSION} · se descarga y verifica desde GitHub", t, p)
+                v.spacer("g1", .Hug, .Fixed { pt: 8.0 })
+                v.row("upd-row", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    v.col("upd-txt", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        label(mut v, "upd-state", upd_state_text(s), t, 12.5, ui.FACE_SEMIBOLD, upd_state_col(s, p))
+                        if !s.upd_notes.is_empty() {
+                            label(mut v, "upd-notes", s.upd_notes.clone(), t, 11.5, ui.FACE_REGULAR, p.ink3)
+                        }
+                    }
+                    if s.upd_state == "available" {
+                        poraui.button(mut v, "cfg-install", "Instalar actualización", t, poraui.Button { variant: .Primary, size: .Md, min_height: 40.0 }, .CfgUpdateInstall)
+                    } else {
+                        poraui.button(mut v, "cfg-check", "Buscar actualización", t, poraui.Button { variant: .Outline, size: .Md, min_height: 40.0, icon: .Some(.CloudDownload) }, .CfgUpdateCheck)
+                    }
+                }
+                v.spacer("g2", .Hug, .Fixed { pt: 6.0 })
+                label(mut v, "upd-hint", "La actualización se verifica con SHA-256 y se aplica sola al reiniciar la app.", t, 11.5, ui.FACE_REGULAR, p.ink3)
             }
         }
         // columna derecha: acceso desde el celular + datos y respaldo
@@ -2915,6 +2957,45 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             }
             s.cfg_msg = if ok { "Link abierto en el navegador" } else { "No se pudo abrir el link" }
         }
+        .CfgUpdateCheck => {
+            let info = pumpum.domain.check_update()
+            if info.error.len() > 0u64 {
+                s.upd_state = "error"
+                s.upd_msg = info.error.clone()
+                s.upd_latest = ""
+                s.upd_notes = ""
+            } else if info.available {
+                s.upd_state = "available"
+                s.upd_latest = info.latest.clone()
+                s.upd_notes = info.notes.clone()
+                s.upd_msg = "Nueva versión v${info.latest} disponible (tenés v${info.current})"
+            } else {
+                s.upd_state = "uptodate"
+                s.upd_latest = ""
+                s.upd_notes = ""
+                s.upd_msg = "Estás en la última versión (v${info.current})"
+            }
+        }
+        .CfgUpdateInstall => {
+            // sólo si la búsqueda previa encontró una versión nueva; si no, no se toca nada
+            if s.upd_state == "available" {
+                let info = pumpum.domain.install_update_restarting("GoalsApp.exe")
+                if info.error.len() > 0u64 {
+                    s.upd_state = "error"
+                    s.upd_msg = info.error.clone()
+                } else if info.available {
+                    // no se instaló nada (la release cambió entre la búsqueda y la instalación)
+                    s.upd_state = "error"
+                    s.upd_msg = "No hay una actualización disponible para instalar"
+                } else {
+                    // instalada y aplicada en segundo plano: se cierra la app para que el
+                    // aplicador inline copie los archivos y la vuelva a abrir
+                    s.upd_state = "installed"
+                    s.upd_msg = "Actualización v${info.latest} lista: la app se reinicia sola"
+                    cmds.quit()
+                }
+            }
+        }
         .NotifRead(id) => {
             pumpum.domain.notification_read(mut s.data, id)
             let _ = save_data(s.data)
@@ -3100,6 +3181,10 @@ pub fn main() -> u8 {
             cfg_year: cfg_year0,
             cfg_pin: cfg_pin0,
             cfg_msg: "",
+            upd_state: "",
+            upd_msg: "",
+            upd_latest: "",
+            upd_notes: "",
             public_url: public_url0,
             he_saved_hm: now_hm,
             headless: headless,
