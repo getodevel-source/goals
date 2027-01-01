@@ -5,9 +5,7 @@ sources:
   - domain.blood
   - main.blood
   - main_tests.blood
-  - web/assets/js/views.js
-  - web/assets/js/store.js
-  - web/assets/js/app.js
+  - app/main.blood
 verified: 74c49c4
 status: current
 ---
@@ -38,21 +36,21 @@ stateDiagram-v2
 | prioridad completada | prioridad pendiente | `POST /api/focus/set` | Igual que la fila anterior; el completado se pierde | `domain.blood:focus_set` (686-692) |
 | pendiente / completada | eliminada | `POST /api/focus/delete` | Existe tarea con ese `id`; si no existe, no-op con `200` | `domain.blood:focus_delete` (679-681) |
 
-La UI de Hoy expone:
+La UI de Hoy (app nativa) expone:
 
-- Prioridad: `focus-toggle` (completar) y `priority-edit` (cambiar texto) sobre la tarea prioritaria (`web/assets/js/views.js:96-108`).
-- Tareas no prioritarias: `focus-toggle` y `focus-delete` (`web/assets/js/views.js:117-122`).
-- Alta rápida: `quick-add` crea una tarea no prioritaria con la fecha local (`web/assets/js/app.js:453`).
+- Alta rápida: `Msg.QuickAdd` crea una tarea no prioritaria con la fecha local (`app/main.blood:on`, `domain.blood:focus_add`).
+- Prioridad: `Msg.SetPriority` define el texto de la prioridad del día (`app/main.blood:on`, `domain.blood:focus_set`).
+- No hay en Hoy botones para completar (`focus_toggle`) ni borrar (`focus_delete`) tareas: esas mutaciones existen en el dominio y en la API pero la pantalla no las invoca.
 
 El test `la prioridad del día se reemplaza y no se duplica` verifica que dos `focus_set` consecutivos sobre la misma fecha dejan una sola tarea prioritaria con el último texto y no aumentan el total en más de una (`main_tests.blood`, 85-101).
 
 ## Findings
 
-- **Prioridad duplicable por API**: `focus_add` acepta `priority: true` sin verificar si ya existe una prioridad para esa fecha; dos llamadas con `priority: true` crean dos tareas prioritarias. La UI nunca manda `true` en el alta rápida (`web/assets/js/app.js:453`), pero la API sí lo permite (`domain.blood:focus_add`, 665-669). `todayFocus` muestra solo la primera (`web/assets/js/store.js:104-110`) y `focus_set` actualiza todas las prioritarias de la fecha (`domain.blood:686-692`).
+- **Prioridad duplicable por API**: `focus_add` acepta `priority: true` sin verificar si ya existe una prioridad para esa fecha; dos llamadas con `priority: true` crean dos tareas prioritarias. La app nunca manda `true` en el alta rápida (`app/main.blood:on`, `Msg.QuickAdd`), pero la API sí lo permite (`domain.blood:focus_add`). `focus_priority` devuelve solo la primera (`domain.blood:focus_priority`) y `focus_set` actualiza todas las prioritarias de la fecha (`domain.blood:focus_set`).
 - **Editar la prioridad borra su completado**: `focus_set` asigna `f.done = false` al reemplazar el texto (`domain.blood:689`); no hay guarda que conserve `done`. El diagrama de intención lo marca como transición completada → pendiente por edición.
-- **No se puede borrar la prioridad desde la UI**: la tarjeta de prioridad no tiene botón `focus-delete` (`web/assets/js/views.js:96-108`), aunque `POST /api/focus/delete` lo permitiría si se conociera el `id` (`domain.blood:focus_delete`; `main.blood:App.Goals.handle`, 605-608).
+- **No se puede borrar la prioridad desde la UI**: la tarjeta de prioridad de la app no tiene botón de borrado, aunque `POST /api/focus/delete` lo permitiría si se conociera el `id` (`domain.blood:focus_delete`; `main.blood:App.Goals.handle`).
 - **Ids inexistentes no fallan**: `focus_toggle` y `focus_delete` con un `id` que no existe no cambian nada y responden `200` con el `AppData` actual (`domain.blood:focus_toggle`, `focus_delete`; `main.blood:App.Goals.handle`, 601-608).
-- **Sin validación de entrada**: el backend no valida formato de `date` ni que `text` no esté vacío (`domain.blood:focus_add`, `focus_set`); las restricciones (`required`, `maxlength="120"`) son solo de la UI (`web/assets/js/views.js:114`; `web/assets/js/app.js:159`).
+- **Sin validación de entrada**: el backend no valida formato de `date` ni que `text` no esté vacío (`domain.blood:focus_add`, `focus_set`); la app solo recorta espacios y descarta textos vacíos (`app/main.blood:on`).
 
 ## Open questions
 

@@ -1,87 +1,80 @@
 ---
-title: Calendario — descripción general
+title: Calendario
 owner: TBD
 sources:
   - domain.blood
   - main.blood
+  - app/main.blood
   - main_tests.blood
-  - web/assets/js/views.js
-  - web/assets/js/app.js
-  - web/assets/js/util.js
-  - web/assets/js/store.js
 verified: 74c49c4
 status: current
 ---
 
 # Calendario
 
-Calendario mensual de eventos: cada `Event` tiene `id`, `date`, `time`, `title` y `color` (`domain.blood:Event`, 54-60). La pantalla dibuja una grilla mensual con puntos de color por día, un panel con los eventos del día seleccionado y los próximos tres eventos; el servidor además avisa antes de cada evento mediante el `Ticker` (`main.blood:App.Goals.tick`, 439-452; `domain.blood:check_due`, 417-441).
+Pantalla `Screen.Calendario` de la app (`app/main.blood:draw_calendario`): grilla del mes con los días de la semana, puntos de color por evento, detalle del día seleccionado, próximos eventos y alta de evento. Los eventos viven en `AppData.events` y los cálculos de mes están en `pumpum.domain`.
 
-La usa el dueño de la app como planner personal (`README.md:3`; datos 100 % locales, `README.md:5`). Casos de uso:
+Casos de uso (uno por línea):
 
-- Navegar meses con anterior / siguiente / Hoy y seleccionar un día (`web/assets/js/views.js:calendarView`, 144-215; `web/assets/js/app.js:393-396`).
-- Ver los eventos del día seleccionado ordenados por hora y los próximos 3 eventos desde hoy (`web/assets/js/views.js:170-171`, 201-210).
-- Crear un evento con título, fecha, hora y color (`openEventModal`, `event-add`).
-- Eliminar un evento desde el detalle del día (`event-delete`).
-- Recibir una notificación de tipo `event` cuando faltan `events_lead` minutos o menos para un evento de hoy (`domain.blood:check_due`, 417-441; test en `main_tests.blood`, 163-185).
-
-El modelo `Event`, las mutaciones y los recordatorios viven en `domain.blood` (namespace `pumpum.domain`), compartido por el servidor (`main.blood`), los tests y la app nativa (`domain.blood`, 1-5); el servidor HTTP enruta, persiste y ejecuta el `Ticker`.
+- Navegar meses con anterior / siguiente / Hoy (`Msg.CalPrev`, `Msg.CalNext`, `Msg.CalToday`) y seleccionar un día (`Msg.CalSelect`).
+- Ver los eventos del día seleccionado (`events_on_day`) y eliminarlos (`Msg.CalDel` → `event_delete`).
+- Ver los próximos eventos (`upcoming_events`) y agregar uno nuevo con título, hora y color (`Msg.CalAdd` → `event_add`).
+- Recibir el aviso de evento próximo por recordatorio (`check_due` con `notify.events_lead`).
 
 ## Components (C4 level 3)
 
 ```mermaid
 flowchart TB
-    subgraph web["SPA web (web/assets/js)"]
-        view["calendarView<br/>grilla mensual, detalle del dia, proximos"]
-        ui["state.ui.calMonth y calSelected<br/>+ monthShift local"]
-        modal["openEventModal<br/>titulo, fecha, hora, color"]
-        acts["actions<br/>cal-prev, cal-next, cal-today, cal-select, event-new, event-delete"]
-        forms["forms['event-add']"]
-    end
-    subgraph srv["Servidor Blood (main.blood)"]
-        routes["POST /api/events/add, delete"]
-        tick["Ticker.tick cada 15 s"]
+    subgraph app["App nativa (app/main.blood)"]
+        view["draw_calendario<br/>grilla mensual + panel del día + próximos + form Nuevo evento"]
+        cells["cal_cell (puntos por color, hoy/seleccionado)"]
+        msgs["Msg: CalPrev, CalNext, CalToday, CalSelect, CalFormToggle, CalTitle, CalTime, CalColor, CalAdd, CalDel"]
     end
     subgraph dom["Dominio Blood (domain.blood)"]
-        mut["event_add, event_delete"]
-        due["check_due: aviso de evento"]
+        cal["month_of · month_add · month_lead · month_days · weekday_mon · days_in_month"]
+        ev["events_on_day · upcoming_events · day_name_upper · long_date · event_add · event_delete"]
     end
-    store[("AppData<br/>events, sent, notify, notifications")]
-    view --> ui
-    acts --> modal --> forms -->|"doMutate"| routes
-    acts -->|"doMutate"| routes
-    routes --> mut --> store
-    tick --> due -->|"kind event, route calendario"| store
-    view --> store
+    subgraph api["API JSON (main.blood)"]
+        routes["POST /api/events/{add,delete}"]
+    end
+    store[("data/goals.json<br/>AppData.events")]
+    view --> cells
+    msgs --> ev --> store
+    msgs --> cal
+    routes --> ev
 ```
 
 | Component | Responsibility | Code |
 |---|---|---|
-| `calendarView` | Arma la grilla del mes visible con celdas, puntos de color, día de hoy/seleccionado, detalle del día y próximos eventos | `web/assets/js/views.js:calendarView` (144-215) |
-| `actions['cal-prev']`, `['cal-next']`, `['cal-today']` | Cambian `state.ui.calMonth` con `monthShift` y navegan; Hoy fija mes y día actuales | `web/assets/js/app.js` (393-395); `monthShift` (500-504) |
-| `actions['cal-select']` | Fija `state.ui.calSelected` y re-renderiza | `web/assets/js/app.js` (396) |
-| `openEventModal` | Modal de evento nuevo: título, fecha (por defecto el día seleccionado), hora (19:00 por defecto) y color | `web/assets/js/app.js:openEventModal` (164-178) |
-| `forms['event-add']` | Fija el mes/día seleccionados al de la fecha del evento y envía `POST /api/events/add` | `web/assets/js/app.js` (455-459) |
-| `actions['event-new']`, `['event-delete']` | Abren el modal o envían `POST /api/events/delete` | `web/assets/js/app.js` (397-398) |
-| `event_add`, `event_delete` | Mutaciones sobre `AppData.events` | `domain.blood:event_add` (597-601), `event_delete` (603-605) |
-| `Ticker.tick` + `check_due` | Revisan cada 15 s la hora local y crean la notificación de eventos dentro de `events_lead` | `main.blood:App.Goals.tick` (439-452); `domain.blood:check_due` (389-457), bloque de eventos (417-441) |
-| Utilidades de fecha | `daysInMonth`, `weekDaysISO`, `DOW`, `DAYS`, `fmtLong`, `fmtMonthYear`, `monthKeyOf`, `todayISO`, `parseISO` | `web/assets/js/util.js` (`calendarView` importa estas piezas en `web/assets/js/views.js:1`) |
+| `draw_calendario` | Encabezado con mes visible, acciones Hoy / mes anterior / mes siguiente, grilla con celdas de 7 columnas, leyenda de colores, panel del día seleccionado y "PRÓXIMOS" | `app/main.blood:draw_calendario`, `cal_cell`, `cal_legend_item`, `event_row`, `color_pick` |
+| `cal_cell` | Dibuja el número del día, resalta hoy y el día seleccionado y pinta hasta 4 puntos con los colores únicos de los eventos de esa fecha | `app/main.blood:cal_cell` |
+| `Msg.CalPrev` / `CalNext` / `CalToday` | Cambian el mes visible con `month_add` / `month_of` y vuelven al día de hoy | `app/main.blood:on` |
+| `Msg.CalSelect` | Fija `s.cal_sel` para el panel del día | `app/main.blood:on` |
+| `Msg.CalAdd` | Crea el evento con `event_add(date = cal_sel, time, title, color)` y limpia el formulario | `app/main.blood:on`, `domain.blood:event_add` |
+| `Msg.CalDel(id)` | Borra el evento con `event_delete` | `app/main.blood:on`, `domain.blood:event_delete` |
+| `events_on_day` / `upcoming_events` | Filtran y ordenan eventos del día y los próximos desde una fecha | `domain.blood:events_on_day`, `upcoming_events` |
+| `App.Goals` rutas `/api/events/*` | Gate de PIN, decodifica `EventAdd`/`IdPayload` y persiste | `main.blood:App.Goals.routes`, `handle`; ver [API HTTP](../../api/http-api.md) |
 
 ## Depends on / used by
 
-- Usa `AppData.events`, `AppData.notify` (`events_enabled`, `events_lead`, `system_toasts`), `AppData.sent` (claves `event:<id>:<fecha>`) y `AppData.notifications` (`domain.blood:NotifySettings`, 116-124; `domain.blood:check_due`, 417-441). Payloads y rutas en [API HTTP](../../api/http-api.md).
-- Es usado por [Reset](../reset/README.md): el diario del mes muestra la cantidad de eventos guardados en ese mes (`web/assets/js/views.js:resetView`).
-- Sus notificaciones usan `route: "calendario"`; el id de ruta del frontend es `calendario` (`web/assets/js/app.js:VIEWS`, `currentRoute`).
-- Los límites de `events_lead` (máximo 240 minutos, `main.blood:ROUTE_NOTIFY_SETTINGS`, 629-638) y el funcionamiento del `Ticker` están en [API HTTP](../../api/http-api.md) y [Configuración](../../operations/config.md).
-- Esta feature no tiene `states.md`: `Event` no tiene campo de estado ni enum; su alta, uso y borrado se describen en [Datos](data.md) y [Flujos](flows.md).
+- `AppData.events` (`domain.blood:Event`) en `data/goals.json`.
+- Lo usa [Reset](../reset/README.md) para la mini stat de días especiales del mes (`month_event_count`).
+- El recordatorio de eventos lo genera `domain.blood:check_due` con `notify.events_enabled` y `notify.events_lead` (minutos, máximo 240); ver [Notificaciones](../notifications/README.md).
+
+## Findings
+
+- **Los colores son de paleta**: el formulario ofrece `summit`, `gold`, `emerald` y `rose`; cualquier otro valor guardado por API se pinta con el tono por defecto (`tone_of`).
+- **La leyenda es fija**: no resume los colores realmente usados en el mes.
+- **Borrar es inmediato**: el botón de basura de cada fila llama `event_delete` sin confirmación.
+- **No hay edición de eventos**: sólo alta y borrado (`event_add`, `event_delete`).
+- **Los avisos dependen de `time`**: un evento sin hora (`time` vacío o `HH:MM` inválido) nunca genera recordatorio (`check_due` exige hora válida).
 
 ## See also
 
-[Datos](data.md) · [Flujos](flows.md) · [API HTTP](../../api/http-api.md) · [Reset](../reset/README.md) · [NFR](../../architecture/nfr.md) · [Configuración](../../operations/config.md) · [Clasificación de datos](../../security/data-classification.md)
+[Datos](data.md) · [Flujos](flows.md) · [API HTTP](../../api/http-api.md) · [Reset](../reset/README.md) · [Notificaciones](../notifications/README.md)
 
 ## Open questions
 
-- ¿Deben poder editarse los eventos? Hoy no hay ruta de update ni botón de edición; sólo se crean y eliminan (`main.blood:App.Goals.routes`, 467-468; `web/assets/js/app.js:397-398`).
-- ¿Qué deben significar los colores de la leyenda? Hoy la leyenda asocia summit/gold/emerald/rose a Metas/Eventos/Hábitos/Fechas especiales, pero los puntos del calendario usan el color del evento (`web/assets/js/views.js:164, 189-194`). `TBD (owner: TBD)`
-- ¿Deben notificar los eventos sin hora o con hora vacía? Hoy sólo notifican los de `time.len() >= 5` con `HH:MM` válido (`domain.blood:check_due`, 420-421). `TBD (owner: TBD)`
-- Zona horaria de la grilla, los avisos y el día seleccionado: el código usa la hora local del dispositivo y del servidor sin zona explícita (`web/assets/js/util.js:todayISO`; `domain.blood:local_today_hm`, 459-464). `TBD (owner: TBD)`
+- ¿Debe poder editarse un evento existente? `TBD (owner: TBD)`
+- ¿Debe la leyenda derivarse de los colores usados? `TBD (owner: TBD)`
+- ¿Debe pedirse confirmación antes de borrar un evento? `TBD (owner: TBD)`
