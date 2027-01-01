@@ -16,7 +16,7 @@ Package {
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
     windows: Windows {
-        icon: "web/assets/icons/goals.ico"
+        icon: "assets/goals.ico"
         product: "Goals"
         description: "Goals — planner personal"
         company: "Goals"

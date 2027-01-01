@@ -1,7 +1,8 @@
 namespace pumpum
 
-// Goals â€” local planner server. Blood (http + JSON store).
-// Entry: pumpum.main. Serves web/ static files and a JSON API on 127.0.0.1 + all interfaces.
+// Goals — API JSON local. Blood (http + JSON store).
+// Entry: pumpum.main. Sirve sólo la API JSON en 127.0.0.1 + todas las interfaces (la UI es
+// la app nativa GoalsApp.exe). Cualquier ruta fuera de /api/* responde un 404 JSON.
 // El modelo de datos, la semilla, las mutaciones y los derivados viven en domain.blood
 // (namespace pumpum.domain), compartidos con la app nativa (pumpum.app).
 
@@ -140,7 +141,7 @@ priv fn decode_body<T: std.Json>(req: http.Request) -> Result<T, str> {
 
 // ---------------- notificaciones del sistema ----------------
 // El toast nativo de Windows vive en pumpum.domain.show_windows_toast (PowerShell inline,
-// sin scripts/toast.ps1 en disco).
+// sin archivos auxiliares en disco).
 
 // ---------------- autostart (Windows Startup folder) ----------------
 // Lo resuelve pumpum.domain.autostart_apply (única implementación, compartida con la app).
@@ -160,27 +161,16 @@ priv fn system_info(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.App
     SystemInfo { autostart, version: pumpum.domain.APP_VERSION.clone(), data_path: pumpum.domain.data_file(), port: PORT, public_url: PUBLIC_URL, pin_required }
 }
 
-priv fn static_response(req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+/// Respuesta para cualquier ruta que no sea de la API: el servidor ya no sirve archivos
+/// estáticos (la interfaz es la app nativa), así que todo lo que no sea /api/* da 404 JSON.
+/// Las rutas /api/* desconocidas conservan su mensaje de siempre.
+priv fn not_found_response(req: http.Request) -> http.Response {
     let path = match (try std.text.from_utf8_slice(req.path())) {
         .Ok(s) => s,
-        .Err(_) => return http.Response.text(400, "bad path"),
+        .Err(_) => "",
     }
     if path.starts_with("/api/") { return err_json(404, "no existe") }
-    let method_ok = match req.method() {
-        .Get => true,
-        .Head => true,
-        _ => false,
-    }
-    if !method_ok { return http.Response.status(405) }
-    let target = if path == "/" || path == "/index.html" {
-        "/"
-    } else if path.starts_with("/assets/") || path == "/manifest.webmanifest" || path == "/sw.js" || path == "/favicon.ico" || path == "/favicon.svg" {
-        path
-    } else {
-        "/"
-    }
-    let root = std.path.OsPath.from_str("${pumpum.domain.data_home()}/web")
-    http.serve_file(root, target, req, http.FileOptions { cache_control: .Some("no-cache, must-revalidate") })
+    http.Response.json(404, ErrorBody { error: "not found" })
 }
 
 // ---------------- HTTP app ----------------
@@ -250,7 +240,7 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     fn handle(mut req: http.Request) -> http.Response {
         let route = req.route_id
         if route == http.NO_ROUTE || route == 0 {
-            return static_response(req)
+            return not_found_response(req)
         }
         // optional PIN gate for every API route except health
         if route != ROUTE_HEALTH {
