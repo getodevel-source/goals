@@ -161,6 +161,9 @@ pub struct IdPayload { pub id: u64 }
 pub struct HabitAdd { pub title: str, pub category: str, pub color: str }
 
 @derive(std.Json)
+pub struct HabitUpdate { pub id: u64, pub title: str, pub category: str, pub color: str }
+
+@derive(std.Json)
 pub struct HabitToggle { pub habit_id: u64, pub date: str }
 
 @derive(std.Json)
@@ -179,7 +182,13 @@ pub struct MilestoneRef { pub goal_id: u64, pub milestone_id: u64 }
 pub struct EventAdd { pub date: str, pub time: str, pub title: str, pub color: str }
 
 @derive(std.Json)
+pub struct EventUpdate { pub id: u64, pub date: str, pub time: str, pub title: str, pub color: str }
+
+@derive(std.Json)
 pub struct TransactionAdd { pub date: str, pub title: str, pub category: str, pub flow: str, pub amount: i64 }
+
+@derive(std.Json)
+pub struct TransactionUpdate { pub id: u64, pub date: str, pub title: str, pub category: str, pub flow: str, pub amount: i64 }
 
 @derive(std.Json)
 pub struct SavingsPayload { pub name: str, pub target: i64 }
@@ -194,6 +203,12 @@ pub struct ResetSave { pub month: str, pub worked: str, pub letting_go: str, pub
 pub struct VisionAdd { pub title: str, pub tag: str, pub theme: u64 }
 
 @derive(std.Json)
+pub struct VisionUpdate { pub id: u64, pub title: str, pub tag: str, pub theme: u64 }
+
+@derive(Copy, std.Json)
+pub struct VisionMove { pub id: u64, pub delta: i64 }
+
+@derive(std.Json)
 pub struct FocusAdd { pub date: str, pub text: str, pub priority: bool }
 
 @derive(Copy, std.Json)
@@ -201,6 +216,9 @@ pub struct FocusToggle { pub id: u64 }
 
 @derive(std.Json)
 pub struct FocusSet { pub date: str, pub text: str }
+
+@derive(std.Json)
+pub struct FocusUpdate { pub id: u64, pub text: str }
 
 // ---------------- paths & defaults ----------------
 pub fn exe_dir() -> str needs { std.sys.Process } {
@@ -532,6 +550,16 @@ pub fn habit_delete(mut d: AppData, p: IdPayload) {
     d.habit_logs.retain({ l => l.habit_id != p.id })
 }
 
+pub fn habit_update(mut d: AppData, p: HabitUpdate) {
+    for h in mut d.habits {
+        if h.id == p.id {
+            h.title = p.title.clone()
+            h.category = p.category.clone()
+            h.color = p.color.clone()
+        }
+    }
+}
+
 pub fn goal_add(mut d: AppData, p: GoalAdd) {
     let id = d.next_id
     d.next_id += 1
@@ -604,6 +632,17 @@ pub fn event_delete(mut d: AppData, p: IdPayload) {
     d.events.retain({ e => e.id != p.id })
 }
 
+pub fn event_update(mut d: AppData, p: EventUpdate) {
+    for e in mut d.events {
+        if e.id == p.id {
+            e.date = p.date.clone()
+            e.time = p.time.clone()
+            e.title = p.title.clone()
+            e.color = p.color.clone()
+        }
+    }
+}
+
 pub fn transaction_add(mut d: AppData, p: TransactionAdd) {
     let id = d.next_id
     d.next_id += 1
@@ -612,6 +651,18 @@ pub fn transaction_add(mut d: AppData, p: TransactionAdd) {
 
 pub fn transaction_delete(mut d: AppData, p: IdPayload) {
     d.transactions.retain({ t => t.id != p.id })
+}
+
+pub fn transaction_update(mut d: AppData, p: TransactionUpdate) {
+    for t in mut d.transactions {
+        if t.id == p.id {
+            t.date = p.date.clone()
+            t.title = p.title.clone()
+            t.category = p.category.clone()
+            t.flow = p.flow.clone()
+            t.amount = p.amount
+        }
+    }
 }
 
 pub fn savings_set(mut d: AppData, p: SavingsPayload) {
@@ -662,6 +713,46 @@ pub fn reset_for(d: AppData, mk: str) -> ResetEntry {
     ResetEntry { month: mk.clone(), worked: "", letting_go: "", intention: "", mood: "", diary: "" }
 }
 
+/// true si el mes `mk` tiene un Reset guardado con algún contenido.
+pub fn reset_has(d: AppData, mk: str) -> bool {
+    for r in d.resets {
+        if r.month == mk {
+            if !r.worked.is_empty() || !r.letting_go.is_empty() || !r.intention.is_empty() || !r.mood.is_empty() || !r.diary.is_empty() {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Meses con Reset guardado, del más nuevo al más viejo.
+pub fn reset_months(d: AppData) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in d.resets {
+        if reset_has(d, r.month) {
+            let seen = false
+            for x in out {
+                if x == r.month { seen = true }
+            }
+            if !seen { out.push(r.month.clone()) }
+        }
+    }
+    let i: u64 = 0u64
+    while i < out.len() {
+        let j = i + 1u64
+        while j < out.len() {
+            if out[j] > out[i] {
+                let tmp = out[i].clone()
+                out[i] = out[j].clone()
+                out[j] = tmp
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
 pub fn vision_add(mut d: AppData, p: VisionAdd) {
     let id = d.next_id
     d.next_id += 1
@@ -670,6 +761,33 @@ pub fn vision_add(mut d: AppData, p: VisionAdd) {
 
 pub fn vision_delete(mut d: AppData, p: IdPayload) {
     d.vision.retain({ v => v.id != p.id })
+}
+
+pub fn vision_update(mut d: AppData, p: VisionUpdate) {
+    for v in mut d.vision {
+        if v.id == p.id {
+            v.title = p.title.clone()
+            v.tag = p.tag.clone()
+            v.theme = p.theme
+        }
+    }
+}
+
+/// Mueve una pieza de Visión `delta` posiciones (-1 izquierda, +1 derecha) si hay lugar.
+pub fn vision_move(mut d: AppData, p: VisionMove) {
+    let idx = -1i64
+    let i: i64 = 0i64
+    for v in d.vision {
+        if v.id == p.id { idx = i }
+        i += 1i64
+    }
+    if idx < 0i64 { return }
+    let to = idx + p.delta
+    if to < 0i64 || to >= d.vision.len().to_i64() { return }
+    let a = d.vision[idx.to_u64()].clone()
+    let b = d.vision[to.to_u64()].clone()
+    d.vision[idx.to_u64()] = b
+    d.vision[to.to_u64()] = a
 }
 
 pub fn focus_add(mut d: AppData, p: FocusAdd) {
@@ -688,6 +806,38 @@ pub fn focus_toggle(mut d: AppData, p: FocusToggle) {
 
 pub fn focus_delete(mut d: AppData, p: IdPayload) {
     d.focus.retain({ f => f.id != p.id })
+}
+
+pub fn focus_update(mut d: AppData, p: FocusUpdate) {
+    for f in mut d.focus {
+        if f.id == p.id { f.text = p.text.clone() }
+    }
+}
+
+/// Tareas de una fecha, con la prioridad primero y luego en orden de alta.
+pub fn focus_for_day(d: AppData, date: str) -> Vec<FocusTask> {
+    let out: Vec<FocusTask> = []
+    for f in d.focus {
+        if f.date == date && f.priority { out.push(f.clone()) }
+    }
+    for f in d.focus {
+        if f.date == date && !f.priority { out.push(f.clone()) }
+    }
+    out
+}
+
+/// Marca una tarea como prioridad de su fecha (desmarca las demás de esa fecha).
+pub fn focus_promote(mut d: AppData, p: IdPayload) {
+    let day = ""
+    for f in d.focus {
+        if f.id == p.id { day = f.date.clone() }
+    }
+    if day.is_empty() { return }
+    for f in mut d.focus {
+        if f.date == day {
+            f.priority = f.id == p.id
+        }
+    }
 }
 
 pub fn focus_set(mut d: AppData, p: FocusSet) {
@@ -715,6 +865,16 @@ pub fn notification_read(mut d: AppData, id: u64) {
 
 pub fn notification_clear(mut d: AppData) {
     d.notifications.clear()
+}
+
+pub fn notification_delete(mut d: AppData, p: IdPayload) {
+    d.notifications.retain({ n => n.id != p.id })
+}
+
+pub fn notification_unread(mut d: AppData, id: u64) {
+    for n in mut d.notifications {
+        if n.id == id { n.read = false }
+    }
 }
 
 // ---------------- derivados puros ----------------
@@ -1163,12 +1323,11 @@ pub fn money_month(d: AppData, today: str) -> str {
     let cur = month_of(today)
     let has_cur = false
     let latest = cur.clone()
-    let latest_day = -1i64
+    let latest_date = ""
     for t in d.transactions {
         if month_of(t.date) == cur { has_cur = true }
-        let day = day_of(t.date)
-        if day > latest_day {
-            latest_day = day
+        if t.date > latest_date {
+            latest_date = t.date.clone()
             latest = month_of(t.date)
         }
     }
@@ -1422,7 +1581,45 @@ pub fn weight_latest(d: AppData) -> Option<HealthDay> {
     best
 }
 
-/// Variación de peso del mes `mk` (último − primero); 0.0 si hay menos de dos registros.
+/// Fechas con algún registro de Health, de la más nueva a la más vieja.
+pub fn health_dates(d: AppData) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in d.health {
+        let has = h.water > 0u64 || h.sleep > 0.0 || h.weight > 0.0 || !h.mood.is_empty() || !h.note.is_empty()
+        if !has { continue }
+        let seen = false
+        for x in out {
+            if x == h.date { seen = true }
+        }
+        if !seen { out.push(h.date.clone()) }
+    }
+    let i: u64 = 0u64
+    while i < out.len() {
+        let j = i + 1u64
+        while j < out.len() {
+            if out[j] > out[i] {
+                let tmp = out[i].clone()
+                out[i] = out[j].clone()
+                out[j] = tmp
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Racha más alta entre todos los hábitos para la fecha `today`.
+pub fn habit_best_streak(d: AppData, today: str) -> u64 {
+    let best = 0u64
+    for h in d.habits {
+        let s = habit_streak_for(d, h.id, today)
+        if s > best { best = s }
+    }
+    best
+}
+
+/// Variación de peso del mes `mk` (último - primero); 0.0 si hay menos de dos registros.
 pub fn weight_month_delta(d: AppData, mk: str) -> f64 {
     let first_day = -1i64
     let first_w = 0.0
@@ -1465,7 +1662,7 @@ pub fn signed_comma1(v: f64) -> str {
 // ---------------- ajustes, respaldo y acento (pantalla Configuración) ----------------
 
 /// Versión visible en Configuración (la misma que reporta /api/system).
-pub const APP_VERSION: str = "0.4.2"
+pub const APP_VERSION: str = "0.5.0"
 
 /// URL pública de Tailscale con la que se accede desde el celular.
 pub fn public_url() -> str needs { std.sys.Env } {
@@ -1491,14 +1688,6 @@ pub fn language_label(code: str) -> str {
     if code == "es-ES" { "Español (España)" }
     else if code == "en-US" { "English (US)" }
     else { "Español (Latinoamérica)" }
-}
-
-/// Siguiente idioma del selector (ciclo es-LA → es-ES → en-US → es-LA).
-pub fn next_language(code: str) -> str {
-    if code == "es-LA" { "es-ES" }
-    else if code == "es-ES" { "en-US" }
-    else if code == "en-US" { "es-LA" }
-    else { "es-ES" }
 }
 
 /// Inicial para el avatar: primera letra no vacía en mayúscula; sin nombre queda "?".

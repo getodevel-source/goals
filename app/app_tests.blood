@@ -252,7 +252,8 @@ test "el toggle de hábito voltea un log existente, crea uno nuevo y sobrevive s
         provide { std.sys.Env.Test } {
             std.sys.Env.Test.set("GOALS_HOME", home)
             assert save_data(d)
-            let loaded = load_data()
+            let pair = load_data()
+            let loaded = pair.0
             assert loaded.habits.len() == 1u64
             assert loaded.habit_logs.len() == 2u64
             let day2 = false
@@ -684,10 +685,6 @@ test "ajustes: acento, idioma e inicial normalizados y settings_save preserva el
     assert pumpum.domain.language_label("es-ES") == "Español (España)"
     assert pumpum.domain.language_label("en-US") == "English (US)"
     assert pumpum.domain.language_label("xx") == "Español (Latinoamérica)"
-    assert pumpum.domain.next_language("es-LA") == "es-ES"
-    assert pumpum.domain.next_language("es-ES") == "en-US"
-    assert pumpum.domain.next_language("en-US") == "es-LA"
-    assert pumpum.domain.next_language("xx") == "es-ES"
 
     // inicial del avatar: primera letra no vacía en mayúscula; sin nombre queda "?"
     assert pumpum.domain.initial_of("Camila") == "C"
@@ -886,4 +883,138 @@ test "actualizador: el aplicador inline no escribe .ps1 y reinicia el ejecutable
     // las comillas simples de una ruta se escapan para PowerShell
     let q = pumpum.domain.update_apply_script("C:/O'Brien/updates", "C:/Goals", "goals.exe")
     assert q.contains("'C:/O''Brien/updates'")
+}
+
+/// Model mínimo para probar `on` sin abrir ventana.
+priv fn test_model() -> Model {
+    Model {
+        data: pumpum.domain.empty_data(),
+        screen: .Hoy,
+        theme: make_theme(false, "violet"),
+        today: "2027-01-01",
+        chart: poraui.ChartState.new(),
+        ta_worked: poraui.TextAreaState.new(""),
+        ta_letting: poraui.TextAreaState.new(""),
+        ta_intention: poraui.TextAreaState.new(""),
+        ta_diary: poraui.TextAreaState.new(""),
+        ta_note: poraui.TextAreaState.new(""),
+    }
+}
+
+test "helpers: saludo, horas, fechas, montos, categorías y Tailscale" {
+    assert greeting_for_hm("08:00") == "Buenos días"
+    assert greeting_for_hm("15:00") == "Buenas tardes"
+    assert greeting_for_hm("21:00") == "Buenas noches"
+    assert valid_hm("09:30")
+    assert !valid_hm("9:30")
+    assert !valid_hm("24:00")
+    assert !valid_hm("12:60")
+    assert valid_date("2027-01-31")
+    assert !valid_date("2027-02-30")
+    assert !valid_date("2027-13-01")
+    assert date_add("2027-01-01", -1i64) == "2026-12-31"
+    assert (parse_uint("2027") ?? 0u64) == 2027u64
+    assert parse_uint("20a7") is .None
+    assert parse_amount("$ 15.000") == 15000i64
+    assert parse_amount("") == 0i64
+    let d = parse_dec("62,4")
+    assert d > 62.3 && d < 62.5
+    assert delta_note(120i64, 100i64).contains("+20%")
+    assert delta_note(80i64, 100i64).contains("-20%")
+    assert clip_chars("abcdef", 3u64) == "abc…"
+    assert clip_chars("ab", 3u64) == "ab"
+    assert cat_tone_name("CualquierCosa") == cat_tone_name("CualquierCosa")
+    assert cat_tone_name("Comida") == "gold"
+    assert ts_label("connected") == "Conectado"
+    assert ts_label("missing") == "No instalado"
+    assert ts_label("unknown") == "Sin verificar"
+}
+
+test "on: tareas, metas, validaciones, undo, confirmación y tema persistido" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Stdio.Null, std.sys.Clock.Fixed } {
+        let td = std.r#test.TempDir.with_prefix("goals_app_on")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("GOALS_HOME", td.path())
+            let m = test_model()
+            let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+
+            // quick add vacío: error visible, sin mutar datos
+            on(mut m, .QuickAdd, mut cmds)
+            assert m.toast_kind == "err"
+            assert m.data.focus.len() == 0u64
+
+            // quick add válido
+            on(mut m, .QuickInput { value: "Comprar pan" }, mut cmds)
+            on(mut m, .QuickAdd, mut cmds)
+            assert m.data.focus.len() == 1u64
+            assert m.data.focus[0].text == "Comprar pan"
+            assert m.quick.is_empty()
+
+            // crear meta
+            on(mut m, .GoalFormToggle, mut cmds)
+            on(mut m, .GoalTitle { value: "Correr" }, mut cmds)
+            on(mut m, .GoalSave, mut cmds)
+            assert m.data.goals.len() == 1u64
+            assert !m.goal_form
+
+            // borrar meta + deshacer
+            let gid = m.data.goals[0].id
+            on(mut m, .GoalDel(gid), mut cmds)
+            assert m.data.goals.len() == 0u64
+            assert m.toast_kind == "undo"
+            on(mut m, .Undo, mut cmds)
+            assert m.data.goals.len() == 1u64
+            assert m.toast_kind == "ok"
+
+            // validación de hora en Calendario
+            on(mut m, .CalFormToggle, mut cmds)
+            on(mut m, .CalTitle { value: "Reunión" }, mut cmds)
+            on(mut m, .CalTime { value: "25:99" }, mut cmds)
+            on(mut m, .CalAdd, mut cmds)
+            assert m.data.events.len() == 0u64
+            assert !m.cal_err.is_empty()
+
+            // validación de sueño en Health
+            on(mut m, .HealthSleep { value: "30" }, mut cmds)
+            on(mut m, .HealthSave, mut cmds)
+            assert !m.he_err.is_empty()
+            assert m.data.health.len() == 0u64
+
+            // validación de recordatorios
+            on(mut m, .NtTime { value: "9" }, mut cmds)
+            on(mut m, .NtSave, mut cmds)
+            assert !m.nt_err.is_empty()
+            on(mut m, .NtTime { value: "08:15" }, mut cmds)
+            on(mut m, .NtLead { value: "45" }, mut cmds)
+            on(mut m, .NtSave, mut cmds)
+            assert m.nt_err.is_empty()
+            assert m.data.notify.daily_time == "08:15"
+            assert m.data.notify.events_lead == 45u64
+
+            // limpiar notificaciones pide confirmación y se puede deshacer
+            let _ = pumpum.domain.push_notification(mut m.data, pumpum.domain.Notification { id: 0, kind: "test", title: "A", body: "b", at: "2027-01-01 09:00", route: "hoy", read: false })
+            on(mut m, .NotifClear, mut cmds)
+            assert m.confirm_kind == "notif_clear"
+            on(mut m, .ConfirmYes, mut cmds)
+            assert m.data.notifications.len() == 0u64
+            assert m.confirm_kind.is_empty()
+            on(mut m, .Undo, mut cmds)
+            assert m.data.notifications.len() == 1u64
+
+            // tema oscuro se guarda en data/ui_dark y sobrevive la carga
+            on(mut m, .CfgDarkToggle, mut cmds)
+            assert m.theme.is_dark()
+            assert load_ui_dark()
+            on(mut m, .ToggleTheme, mut cmds)
+            assert !m.theme.is_dark()
+            assert !load_ui_dark()
+
+            // Esc cierra el formulario inline
+            on(mut m, .GoalFormToggle, mut cmds)
+            assert m.goal_form
+            on(mut m, .EscClose, mut cmds)
+            assert !m.goal_form
+        }
+    }
 }

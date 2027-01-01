@@ -209,3 +209,91 @@ test "el reset mensual avisa el último día a partir de las 18:00" {
     let feb29 = pumpum.domain.check_due(mut d, "2028-02-29", "18:00")
     assert feb29.len() == 1
 }
+
+test "editar hábito y visión, notificaciones y mes de Money" {
+    let d = pumpum.domain.empty_data()
+    pumpum.domain.habit_add(mut d, pumpum.domain.HabitAdd { title: "Leer", category: "Mente", color: "gold" })
+    let hid = d.habits[0].id
+    pumpum.domain.habit_update(mut d, pumpum.domain.HabitUpdate { id: hid, title: "Leer 20", category: "Aprendizaje", color: "emerald" })
+    assert d.habits[0].title == "Leer 20"
+    assert d.habits[0].category == "Aprendizaje"
+    assert d.habits[0].color == "emerald"
+    pumpum.domain.vision_add(mut d, pumpum.domain.VisionAdd { title: "Viajar", tag: "Aventura", theme: 0 })
+    let vid = d.vision[0].id
+    pumpum.domain.vision_update(mut d, pumpum.domain.VisionUpdate { id: vid, title: "Viajar 2027", tag: "Vida", theme: 3 })
+    assert d.vision[0].title == "Viajar 2027"
+    assert d.vision[0].theme == 3
+    pumpum.domain.vision_add(mut d, pumpum.domain.VisionAdd { title: "Otra", tag: "", theme: 1 })
+    let v0 = d.vision[0].id
+    let v1 = d.vision[1].id
+    pumpum.domain.vision_move(mut d, pumpum.domain.VisionMove { id: v0, delta: 1i64 })
+    assert d.vision[0].id == v1
+    assert d.vision[1].id == v0
+    pumpum.domain.vision_move(mut d, pumpum.domain.VisionMove { id: v0, delta: 1i64 })
+    assert d.vision[1].id == v0
+    let n1 = pumpum.domain.push_notification(mut d, pumpum.domain.Notification { id: 0, kind: "test", title: "A", body: "b", at: "2027-01-01 09:00", route: "hoy", read: false })
+    let n2 = pumpum.domain.push_notification(mut d, pumpum.domain.Notification { id: 0, kind: "test", title: "B", body: "b", at: "2027-01-01 09:01", route: "hoy", read: false })
+    pumpum.domain.notification_read(mut d, n1.id)
+    assert d.notifications[0].read
+    pumpum.domain.notification_unread(mut d, n1.id)
+    assert !d.notifications[0].read
+    pumpum.domain.notification_delete(mut d, pumpum.domain.IdPayload { id: n2.id })
+    assert d.notifications.len() == 1
+    pumpum.domain.focus_add(mut d, pumpum.domain.FocusAdd { date: "2027-01-01", text: "A", priority: false })
+    pumpum.domain.focus_add(mut d, pumpum.domain.FocusAdd { date: "2027-01-01", text: "B", priority: true })
+    let fid = d.focus[0].id
+    pumpum.domain.focus_promote(mut d, pumpum.domain.IdPayload { id: fid })
+    assert d.focus[0].priority
+    assert !d.focus[1].priority
+    let m = pumpum.domain.empty_data()
+    pumpum.domain.transaction_add(mut m, pumpum.domain.TransactionAdd { date: "2026-12-05", title: "Viejo", category: "Otros", flow: "expense", amount: 100 })
+    pumpum.domain.transaction_add(mut m, pumpum.domain.TransactionAdd { date: "2026-11-28", title: "Reciente", category: "Otros", flow: "expense", amount: 50 })
+    assert pumpum.domain.money_month(m, "2027-01-01") == "2026-12"
+    pumpum.domain.transaction_add(mut m, pumpum.domain.TransactionAdd { date: "2027-01-02", title: "Actual", category: "Otros", flow: "expense", amount: 20 })
+    assert pumpum.domain.money_month(m, "2027-01-01") == "2027-01"
+}
+
+test "editar eventos, movimientos y tareas; historiales y racha máxima" {
+    let d = pumpum.domain.empty_data()
+    pumpum.domain.event_add(mut d, pumpum.domain.EventAdd { date: "2027-01-10", time: "09:00", title: "Reunión", color: "gold" })
+    let eid = d.events[0].id
+    pumpum.domain.event_update(mut d, pumpum.domain.EventUpdate { id: eid, date: "2027-01-11", time: "10:30", title: "Reunión 2", color: "rose" })
+    assert d.events[0].date == "2027-01-11"
+    assert d.events[0].time == "10:30"
+    assert d.events[0].title == "Reunión 2"
+    assert d.events[0].color == "rose"
+    pumpum.domain.transaction_add(mut d, pumpum.domain.TransactionAdd { date: "2027-01-02", title: "Café", category: "Salidas", flow: "expense", amount: 3000 })
+    let tid = d.transactions[0].id
+    pumpum.domain.transaction_update(mut d, pumpum.domain.TransactionUpdate { id: tid, date: "2027-01-03", title: "Café doble", category: "Comida", flow: "expense", amount: 4500 })
+    assert d.transactions[0].title == "Café doble"
+    assert d.transactions[0].amount == 4500
+    assert d.transactions[0].category == "Comida"
+    pumpum.domain.focus_add(mut d, pumpum.domain.FocusAdd { date: "2027-01-02", text: "A", priority: false })
+    pumpum.domain.focus_add(mut d, pumpum.domain.FocusAdd { date: "2027-01-02", text: "B", priority: true })
+    let fid = d.focus[0].id
+    pumpum.domain.focus_update(mut d, pumpum.domain.FocusUpdate { id: fid, text: "A editada" })
+    assert d.focus[0].text == "A editada"
+    let day = pumpum.domain.focus_for_day(d, "2027-01-02")
+    assert day.len() == 2
+    assert day[0].priority
+    pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2027-01-02", water: 4, sleep: 7.0, mood: "Bien", weight: 62.0, note: "" })
+    pumpum.domain.health_save(mut d, pumpum.domain.HealthSave { date: "2027-01-05", water: 2, sleep: 0.0, mood: "", weight: 0.0, note: "" })
+    let hd = pumpum.domain.health_dates(d)
+    assert hd.len() == 2
+    assert hd[0] == "2027-01-05"
+    pumpum.domain.reset_save(mut d, pumpum.domain.ResetSave { month: "2026-12", worked: "a", letting_go: "", intention: "", mood: "", diary: "" })
+    pumpum.domain.reset_save(mut d, pumpum.domain.ResetSave { month: "2027-01", worked: "b", letting_go: "", intention: "", mood: "", diary: "" })
+    assert pumpum.domain.reset_has(d, "2027-01")
+    let rm = pumpum.domain.reset_months(d)
+    assert rm.len() == 2
+    assert rm[0] == "2027-01"
+    provide { std.sys.Clock.Fixed } {
+        pumpum.domain.habit_add(mut d, pumpum.domain.HabitAdd { title: "Leer", category: "Mente", color: "gold" })
+        let hid = d.habits[0].id
+        pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: hid, date: "2027-01-04" })
+        pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: hid, date: "2027-01-05" })
+        assert pumpum.domain.habit_best_streak(d, "2027-01-05") == 2
+    }
+    let copy = d.clone()
+    assert copy.goals.len() == d.goals.len()
+}

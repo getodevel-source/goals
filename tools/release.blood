@@ -190,9 +190,17 @@ pub fn main() -> u8 {
             if !blood_step("build ${LAUNCHER_EXE}", ["build", "pumpum.launcher.main", "-o", "${stage}/${LAUNCHER_EXE}"], root, env) { return 1u8 }
         }
 
-        // documentación y versión dentro de la carpeta de la release
-        out_line("-- copiar README.md y VERSION")
+        // documentación, fuentes y versión dentro de la carpeta de la release
+        out_line("-- copiar README.md, fuentes y VERSION")
         if !copy_into("${root}/README.md", "${stage}/README.md") { return 1u8 }
+        let fonts_dir = "${stage}/assets/fonts"
+        match (try std.sys.Fs.make_dir_all(fonts_dir)) {
+            .Ok(_) => {},
+            .Err(_) => return fail_exit("no se pudo crear ${fonts_dir}"),
+        }
+        if !copy_into("${root}/assets/fonts/Fraunces.ttf", "${fonts_dir}/Fraunces.ttf") { return 1u8 }
+        if !copy_into("${root}/assets/fonts/Fraunces-Italic.ttf", "${fonts_dir}/Fraunces-Italic.ttf") { return 1u8 }
+        if !copy_into("${root}/assets/fonts/OFL.txt", "${fonts_dir}/OFL.txt") { return 1u8 }
         match (try std.sys.Fs.write_atomic("${stage}/VERSION", std.bytes.of_str(version))) {
             .Ok(_) => {},
             .Err(_) => return fail_exit("no se pudo escribir VERSION"),
@@ -215,7 +223,7 @@ pub fn main() -> u8 {
             }
         }
         out_line("-- zip ${zip_name}")
-        let tar_args: Vec<str> = ["-a", "-c", "-f", "${zip_name}", "-C", "${stage_name}", SERVER_EXE, APP_EXE, LAUNCHER_EXE, "README.md", "VERSION"]
+        let tar_args: Vec<str> = ["-a", "-c", "-f", "${zip_name}", "-C", "${stage_name}", SERVER_EXE, APP_EXE, LAUNCHER_EXE, "README.md", "VERSION", "assets"]
         if !run_program("tar.exe", tar_args, dist, env) {
             return fail_exit("no se pudo armar ${zip}")
         }
