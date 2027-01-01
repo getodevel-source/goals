@@ -306,3 +306,120 @@ test "el toggle de hito voltea solo el hito elegido" {
     assert m111b
     assert !m112b
 }
+
+// ---------------- T3: Calendario y Hábitos (matemática de fechas + mutaciones) ----------------
+
+test "la semana L–D, la grilla del mes y las etiquetas salen de today" {
+    // 31 dic 2026 es jueves: la semana corre del lunes 28 dic al domingo 3 ene
+    let w = pumpum.domain.week_dates("2026-12-31")
+    assert w.len() == 7u64
+    assert w[0] == "2026-12-28"
+    assert w[1] == "2026-12-29"
+    assert w[2] == "2026-12-30"
+    assert w[3] == "2026-12-31"
+    assert w[4] == "2027-01-01"
+    assert w[5] == "2027-01-02"
+    assert w[6] == "2027-01-03"
+    assert pumpum.domain.week_start_date("2026-12-31") == "2026-12-28"
+    assert pumpum.domain.week_start_date("2026-12-28") == "2026-12-28"
+    assert pumpum.domain.week_start_date("2027-01-03") == "2026-12-28"
+    assert pumpum.domain.week_label("2026-12-31") == "Semana del 28 dic al 3 ene"
+    // domingo: la semana arranca el lunes anterior
+    assert pumpum.domain.week_start_date("2026-12-27") == "2026-12-21"
+
+    // grilla de diciembre 2026: el 1 cae martes → 1 celda vacía (lunes), 31 días
+    assert pumpum.domain.month_lead("2026-12") == 1u64
+    assert pumpum.domain.month_days("2026-12") == 31u64
+    // febrero 2026 empieza domingo → 6 celdas vacías; 2028 es bisiesto
+    assert pumpum.domain.month_lead("2026-02") == 6u64
+    assert pumpum.domain.month_days("2028-02") == 29u64
+    assert pumpum.domain.month_days("2026-02") == 28u64
+    // navegación de meses cruza el año en ambos sentidos
+    assert pumpum.domain.month_add("2026-12", 1i64) == "2027-01"
+    assert pumpum.domain.month_add("2026-01", -1i64) == "2025-12"
+    assert pumpum.domain.month_of("2026-12-31") == "2026-12"
+
+    // etiquetas del frame
+    assert pumpum.domain.month_label("2026-12") == "Diciembre 2026"
+    assert pumpum.domain.month_label_upper("2026-12") == "DICIEMBRE 2026"
+    assert pumpum.domain.day_name_upper("2026-12-31") == "JUEVES"
+    assert pumpum.domain.long_date("2026-12-31") == "31 de diciembre"
+    assert pumpum.domain.short_date("2026-12-28") == "28 dic"
+    assert pumpum.domain.short_date("2027-01-03") == "3 ene"
+}
+
+test "la racha por hábito y los eventos del día salen de logs y eventos reales" {
+    let d = pumpum.domain.empty_data()
+    d.habits.push(pumpum.domain.Habit { id: 1, title: "Beber 2L de agua", category: "Salud", color: "info" })
+    d.habits.push(pumpum.domain.Habit { id: 2, title: "Meditar 10 minutos", category: "Mente", color: "lilac" })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-26", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-27", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-28", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-29", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-30", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2026-12-28", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2026-12-30", done: true })
+
+    // hábito 1: cinco días seguidos hasta ayer (hoy todavía sin marcar)
+    assert pumpum.domain.habit_streak_for(d, 1, "2026-12-31") == 5u64
+    // hábito 2: ayer sí, anteayer no → corta en 1
+    assert pumpum.domain.habit_streak_for(d, 2, "2026-12-31") == 1u64
+    // hábito sin logs: racha 0
+    assert pumpum.domain.habit_streak_for(d, 3, "2026-12-31") == 0u64
+    // marcado hoy: la racha se cuenta desde hoy
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2026-12-31", done: true })
+    assert pumpum.domain.habit_streak_for(d, 2, "2026-12-31") == 2u64
+
+    // la celda de otro día voltea solo ese hábito+fecha
+    provide { std.sys.Clock.Fixed } { pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: 2, date: "2026-12-29" }) }
+    assert pumpum.domain.habit_done(d, 2, "2026-12-29")
+    assert pumpum.domain.habit_done(d, 2, "2026-12-31")
+    assert pumpum.domain.habit_streak_for(d, 2, "2026-12-31") == 4u64
+    assert pumpum.domain.habit_streak_for(d, 1, "2026-12-31") == 5u64
+
+    // eventos del día ordenados por hora, sin mezclar otros días
+    d.events.push(pumpum.domain.Event { id: 205, date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" })
+    d.events.push(pumpum.domain.Event { id: 204, date: "2026-12-31", time: "09:00", title: "Desayuno largo", color: "gold" })
+    d.events.push(pumpum.domain.Event { id: 206, date: "2027-01-05", time: "10:00", title: "Cierre de trimestre", color: "emerald" })
+    let evs = pumpum.domain.events_on_day(d, "2026-12-31")
+    assert evs.len() == 2u64
+    assert evs[0].time == "09:00"
+    assert evs[0].title == "Desayuno largo"
+    assert evs[1].time == "22:00"
+    assert pumpum.domain.events_on_day(d, "2026-12-30").len() == 0u64
+    assert pumpum.domain.events_on_day(d, "2027-01-05").len() == 1u64
+
+    // próximos: solo los posteriores a la fecha elegida, por fecha y hora y con tope
+    let up = pumpum.domain.upcoming_events(d, "2026-12-31", 3u64)
+    assert up.len() == 1u64
+    assert up[0].date == "2027-01-05"
+    let up2 = pumpum.domain.upcoming_events(d, "2026-12-30", 3u64)
+    assert up2.len() == 3u64
+    assert up2[0].time == "09:00"
+    assert up2[1].time == "22:00"
+    assert up2[2].date == "2027-01-05"
+    assert pumpum.domain.upcoming_events(d, "2026-12-30", 1u64).len() == 1u64
+}
+
+test "agregar y borrar eventos conserva next_id y el resto del AppData" {
+    let d = pumpum.domain.empty_data()
+    d.next_id = 600
+    d.events.push(pumpum.domain.Event { id: 201, date: "2026-12-29", time: "09:00", title: "Revisión de metas", color: "summit" })
+
+    pumpum.domain.event_add(mut d, pumpum.domain.EventAdd { date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" })
+    assert d.events.len() == 2u64
+    assert d.events[1].id == 600
+    assert d.events[1].date == "2026-12-31"
+    assert d.events[1].time == "22:00"
+    assert d.events[1].title == "Ritual de Reset"
+    assert d.events[1].color == "rose"
+    assert d.next_id == 601
+
+    pumpum.domain.event_delete(mut d, pumpum.domain.IdPayload { id: 600 })
+    assert d.events.len() == 1u64
+    assert d.events[0].id == 201
+    // borrar no reutiliza ni retrocede el contador de IDs
+    assert d.next_id == 601
+    assert d.settings.name == "Kanna"
+    assert d.notify.daily_time == "09:00"
+}
