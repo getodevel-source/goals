@@ -423,3 +423,94 @@ test "agregar y borrar eventos conserva next_id y el resto del AppData" {
     assert d.settings.name == "Kanna"
     assert d.notify.daily_time == "09:00"
 }
+
+// ---------------- T4: Reset y Visión (derivados del mes + mutaciones) ----------------
+
+test "el reset del mes se precarga desde resets y los mini stats cuentan solo ese mes" {
+    let d = pumpum.domain.empty_data()
+    // sin entrada guardada: reset vacío listo para editar, con el mes pedido
+    let vacio = pumpum.domain.reset_for(d, "2027-01")
+    assert vacio.month == "2027-01"
+    assert vacio.worked.is_empty()
+    assert vacio.letting_go.is_empty()
+    assert vacio.intention.is_empty()
+    assert vacio.mood.is_empty()
+    assert vacio.diary.is_empty()
+
+    // con entrada guardada: se precarga completa y no se mezcla con otro mes
+    d.resets.push(pumpum.domain.ResetEntry {
+        month: "2026-12",
+        worked: "1. Las caminatas del domingo",
+        letting_go: "La exigencia",
+        intention: "Empezar por mí",
+        mood: "Expectante",
+        diary: "El 12 de diciembre fui a la playa",
+    })
+    let dic = pumpum.domain.reset_for(d, "2026-12")
+    assert dic.worked == "1. Las caminatas del domingo"
+    assert dic.letting_go == "La exigencia"
+    assert dic.intention == "Empezar por mí"
+    assert dic.mood == "Expectante"
+    assert dic.diary == "El 12 de diciembre fui a la playa"
+    assert pumpum.domain.reset_for(d, "2027-01").mood.is_empty()
+
+    // guardar el mes nuevo agrega una entrada y actualizar el existente no duplica
+    pumpum.domain.reset_save(mut d, pumpum.domain.ResetSave {
+        month: "2027-01",
+        worked: "Enero tranquilo",
+        letting_go: "",
+        intention: "Sostener la rutina",
+        mood: "En paz",
+        diary: "",
+    })
+    assert d.resets.len() == 2u64
+    pumpum.domain.reset_save(mut d, pumpum.domain.ResetSave {
+        month: "2027-01",
+        worked: "Enero tranquilo",
+        letting_go: "Correr de más",
+        intention: "Sostener la rutina",
+        mood: "Con ganas",
+        diary: "Primer día",
+    })
+    assert d.resets.len() == 2u64
+    let ene = pumpum.domain.reset_for(d, "2027-01")
+    assert ene.letting_go == "Correr de más"
+    assert ene.mood == "Con ganas"
+    assert ene.diary == "Primer día"
+    // el otro mes queda intacto
+    assert pumpum.domain.reset_for(d, "2026-12").mood == "Expectante"
+
+    // mini stats: eventos y marcas de hábitos del mes consultado, ignorando otros meses
+    d.events.push(pumpum.domain.Event { id: 201, date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" })
+    d.events.push(pumpum.domain.Event { id: 202, date: "2027-01-05", time: "10:00", title: "Cierre de trimestre", color: "emerald" })
+    d.events.push(pumpum.domain.Event { id: 203, date: "2027-01-12", time: "09:00", title: "Viaje a la costa", color: "gold" })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2026-12-30", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2027-01-01", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2027-01-01", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 2, date: "2027-01-02", done: false })
+    assert pumpum.domain.month_event_count(d, "2026-12") == 1u64
+    assert pumpum.domain.month_event_count(d, "2027-01") == 2u64
+    assert pumpum.domain.month_event_count(d, "2027-02") == 0u64
+    assert pumpum.domain.month_habit_marks(d, "2026-12") == 1u64
+    // las marcas en false no cuentan
+    assert pumpum.domain.month_habit_marks(d, "2027-01") == 2u64
+}
+
+test "las piezas de visión se agregan con next_id y se borran por id" {
+    let d = pumpum.domain.empty_data()
+    d.next_id = 900
+    pumpum.domain.vision_add(mut d, pumpum.domain.VisionAdd { title: "Viajar a la montaña", tag: "Aventura", theme: 0 })
+    pumpum.domain.vision_add(mut d, pumpum.domain.VisionAdd { title: "Paz mental", tag: "", theme: 5 })
+    assert d.vision.len() == 2u64
+    assert d.vision[0].id == 900
+    assert d.vision[0].theme == 0
+    assert d.vision[1].id == 901
+    assert d.vision[1].tag.is_empty()
+    assert d.next_id == 902
+
+    pumpum.domain.vision_delete(mut d, pumpum.domain.IdPayload { id: 900 })
+    assert d.vision.len() == 1u64
+    assert d.vision[0].id == 901
+    // borrar no retrocede el contador de IDs
+    assert d.next_id == 902
+}

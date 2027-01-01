@@ -652,6 +652,16 @@ pub fn reset_save(mut d: AppData, p: ResetSave) {
     }
 }
 
+/// Entrada de Reset del mes `mk`; si el mes no tiene reset guardado devuelve una vacía.
+pub fn reset_for(d: AppData, mk: str) -> ResetEntry {
+    for r in d.resets {
+        if r.month == mk {
+            return ResetEntry { month: r.month.clone(), worked: r.worked.clone(), letting_go: r.letting_go.clone(), intention: r.intention.clone(), mood: r.mood.clone(), diary: r.diary.clone() }
+        }
+    }
+    ResetEntry { month: mk.clone(), worked: "", letting_go: "", intention: "", mood: "", diary: "" }
+}
+
 pub fn vision_add(mut d: AppData, p: VisionAdd) {
     let id = d.next_id
     d.next_id += 1
@@ -864,6 +874,25 @@ pub fn done_log_count(d: AppData) -> u64 {
     }
     n
 }
+
+/// Eventos guardados en el mes (mini stat "Días especiales" del Reset).
+pub fn month_event_count(d: AppData, mk: str) -> u64 {
+    let n: u64 = 0u64
+    for e in d.events {
+        if month_of(e.date) == mk { n += 1u64 }
+    }
+    n
+}
+
+/// Marcas de hábitos completadas en el mes (mini stat "Hábitos completados" del Reset).
+pub fn month_habit_marks(d: AppData, mk: str) -> u64 {
+    let n: u64 = 0u64
+    for log in d.habit_logs {
+        if log.done && month_of(log.date) == mk { n += 1u64 }
+    }
+    n
+}
+
 
 pub fn user_points(d: AppData, streak: u64) -> u64 {
     let (_, ms_done) = milestone_totals(d)

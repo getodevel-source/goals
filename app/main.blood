@@ -225,6 +225,34 @@ priv fn tone_of(name: str, p: Pal) -> Tone {
     }
 }
 
+// ---------------- tonos de las piezas de Visión ----------------
+@derive(Copy)
+struct TileTone {
+    from: poraui.core.RgbaColor,
+    to: poraui.core.RgbaColor,
+    /// true = el frame pinta el texto en blanco sobre este degradado
+    on_dark: bool,
+}
+
+/// Gradientes del componente VisionTile del frame Doop vision-desktop:
+/// 0 violet, 1 peach, 2 green, 3 lilac, 4 pink, 5 teal.
+priv fn tile_tone(theme: u64) -> TileTone {
+    let i = theme % 6u64
+    if i == 1u64 {
+        TileTone { from: c(0xFFB854FF), to: c(0xFFD79AFF), on_dark: false }
+    } else if i == 2u64 {
+        TileTone { from: c(0x2F9C50FF), to: c(0x74C68DFF), on_dark: true }
+    } else if i == 3u64 {
+        TileTone { from: c(0xB79BF2FF), to: c(0xE3D2F7FF), on_dark: true }
+    } else if i == 4u64 {
+        TileTone { from: c(0xF7CFDDFF), to: c(0xFDECF2FF), on_dark: false }
+    } else if i == 5u64 {
+        TileTone { from: c(0x3F5FD0FF), to: c(0x2E9AA8FF), on_dark: true }
+    } else {
+        TileTone { from: c(0x5B42D9FF), to: c(0x8B79F5FF), on_dark: true }
+    }
+}
+
 // ---------------- pantallas ----------------
 @derive(Copy, Eq, Show)
 enum Screen { Hoy, Calendario, Metas, Habitos, Reset, Vision, Money, Health, Config }
@@ -257,6 +285,18 @@ enum Msg {
     HabNewTitle { value: str }
     HabNewCat { value: str }
     HabNewAdd
+    ResetWorked(ui.FieldChange)
+    ResetLetting(ui.FieldChange)
+    ResetIntention(ui.FieldChange)
+    ResetDiary(ui.FieldChange)
+    ResetMood { mood: str }
+    ResetSave
+    VisFormToggle
+    VisTitle { value: str }
+    VisTag { value: str }
+    VisTheme(u64)
+    VisAdd
+    VisDel(u64)
     Noop
 }
 
@@ -277,6 +317,16 @@ struct Model {
     hab_form: bool = false,
     hab_title: str = "",
     hab_cat: str = "",
+    rst_month: str = "",
+    rst_mood: str = "",
+    ta_worked: poraui.TextAreaState,
+    ta_letting: poraui.TextAreaState,
+    ta_intention: poraui.TextAreaState,
+    ta_diary: poraui.TextAreaState,
+    vis_form: bool = false,
+    vis_title: str = "",
+    vis_tag: str = "",
+    vis_theme: u64 = 0u64,
 }
 
 // ---------------- helpers UI ----------------
@@ -712,6 +762,16 @@ priv fn header(s: Model, mut v: ui.View<Msg>) {
             poraui.button(mut v, "cal-hoy", "Hoy", s.theme, poraui.Button { variant: .Outline, size: .Sm, min_height: 34.0 }, .CalToday)
             round_icon_button(mut v, "cal-prev", "Mes anterior", .ChevronLeft, p, .CalPrev)
             round_icon_button(mut v, "cal-next", "Mes siguiente", .ChevronRight, p, .CalNext)
+        },
+        .Reset => header_screen(mut v, s, "CIERRE DE MES", "Reset de ${pumpum.domain.month_name_of(s.rst_month)}", "Mirá atrás con cariño y abrí espacio para el mes que viene") { mut v =>
+            let p = pal(s.theme.is_dark())
+            dot_chip(mut v, "rst-month", pumpum.domain.month_label(s.rst_month), p.rose, p.rose_soft, p.rose_strong, p, s.theme)
+            poraui.button(mut v, "rst-save", "Guardar reset", s.theme, poraui.Button { variant: .Primary, size: .Md, min_height: 38.0, icon: .Some(.Save) }, .ResetSave)
+        },
+        .Vision => header_screen(mut v, s, "LO QUE IMAGINO", "Vision board ${s.data.settings.year}", "Un collage de lo que querés atraer este año") { mut v =>
+            let p = pal(s.theme.is_dark())
+            dot_chip(mut v, "vb-year", "${s.data.settings.year}", p.accent, p.accent_soft, p.accent_deep, p, s.theme)
+            poraui.button(mut v, "vb-add", "Agregar", s.theme, poraui.Button { variant: .Primary, size: .Md, min_height: 38.0, icon: .Some(.Plus) }, .VisFormToggle)
         },
         .Habitos => header_screen(mut v, s, "RUTINAS", "Hábitos", "Pequeños pasos, todos los días") { mut v =>
             let hoy_active = s.hab_mode == .Hoy
@@ -1270,6 +1330,256 @@ priv fn draw_habitos(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
+// ---------------- Reset (frame Doop reset-desktop) ----------------
+
+/// Tarjeta de pregunta del Reset: ícono en tile de tono, título display, bajada y textarea.
+priv fn prompt_card(mut v: ui.View<Msg>, key: str, p: Pal, t: poraui.theme.Theme, title: str, subtitle: str, icon: poraui.theme.IconName, tone: Tone, area: poraui.TextAreaState, hint: str, send: (move ui.FieldChange) -> Msg) {
+    panel(mut v, key, p, t, true, 22.0, 4.0, true) { mut v =>
+        v.row("ico", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(poraui.ink(tone.soft)), radius: 12.0 }) }) { mut v =>
+            poraui.pora_icon(mut v, "glyph", icon, 18.0, tone.strong, "", 1.9)
+        }
+        v.spacer("gap", .Hug, .Fixed { pt: 6.0 })
+        display(mut v, "title", title, t, 22.0, 28.0, p.ink)
+        label(mut v, "sub", subtitle, t, 12.5, ui.FACE_REGULAR, p.ink2)
+        v.spacer("gap2", .Hug, .Fixed { pt: 6.0 })
+        poraui.text_area_with_hint(mut v, "ta", title.clone(), hint, area, 160.0, t, poraui.Input { min_height: 160.0 }, send)
+    }
+}
+
+/// Fila de ánimo seleccionable (frame: lista de pills con punto de color, activo con borde acento y check).
+priv fn mood_row(mut v: ui.View<Msg>, key: str, name: str, tone: Tone, active: bool, p: Pal, t: poraui.theme.Theme) {
+    let st = if active {
+        ui.Style {
+            bg: .Some(poraui.ink(p.glass_strong)),
+            hover_bg: .Some(poraui.ink(p.glass_strong)),
+            radius: 14.0,
+            border_w: 1.5,
+            border: .Some(poraui.ink(poraui.core.with_alpha(p.accent, 0.65))),
+            shadow_blur: 14.0,
+            shadow_dy: 6.0,
+            shadow_alpha: 0.06,
+        }
+    } else {
+        ui.Style {
+            bg: .Some(poraui.ink(p.glass_soft)),
+            hover_bg: .Some(poraui.ink(p.glass_strong)),
+            radius: 14.0,
+            border_w: 1.0,
+            border: .Some(poraui.ink(p.glass_border)),
+        }
+    }
+    v.row(key, ui.Box {
+        w: .Fill,
+        h: .Fixed { pt: 48.0 },
+        align: .Center,
+        gap: 10.0,
+        pad: ui.Insets { left: 14.0, top: 0.0, right: 12.0, bottom: 0.0 },
+        style: v.style(st),
+    }) { mut v =>
+        let go: Msg = .ResetMood { mood: name.clone() }
+        v.on_click(go)
+        v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(poraui.ink(tone.color)), corners: .Circle }) })
+        v.decorative()
+        poraui.text(mut v, "lbl", name, t, poraui.Text { size: 13.0, face: ui.FACE_MEDIUM, color: .Some(if active { p.accent_deep } else { p.ink }) })
+        v.spacer("sp", .Fill, .Hug)
+        if active {
+            poraui.pora_icon(mut v, "chk", .Check, 15.0, p.accent_deep, "", 2.4)
+        }
+    }
+    v.describe(ui.READ_ONLY, name)
+}
+
+/// Mini stat del Reset: punto de tono, rótulo y valor del mes.
+priv fn mini_stat(mut v: ui.View<Msg>, key: str, p: Pal, t: poraui.theme.Theme, name: str, value: str, tone: poraui.core.RgbaColor) {
+    let st = ui.Style {
+        bg: .Some(poraui.ink(p.glass_soft)),
+        radius: 14.0,
+        border_w: 1.0,
+        border: .Some(poraui.ink(p.glass_border)),
+    }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets.all(12.0), style: v.style(st) }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(poraui.ink(tone)), corners: .Circle }) })
+        v.decorative()
+        label(mut v, "n", name, t, 12.5, ui.FACE_SEMIBOLD, p.ink)
+        label(mut v, "v", value, t, 11.5, ui.FACE_REGULAR, p.ink3)
+    }
+}
+
+priv fn draw_reset(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let p = pal(t.is_dark())
+    let month = s.rst_month
+    let month_name = pumpum.domain.month_name_of(month)
+    let cols3: [ui.GridTrack; 3] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+    let cols_b: [ui.GridTrack; 2] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.55)]
+    let moods: [str; 5] = ["En paz", "Agradecida", "Expectante", "Cansada", "Con ganas"]
+    let mtones: [str; 5] = ["emerald", "gold", "violet", "rose", "violet"]
+
+    v.col("reset", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.grid("reset-grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols3) { mut v =>
+            prompt_card(mut v, "pc-worked", p, t, "Lo que funcionó", "Tres cosas que te hicieron bien este mes", .RotateCcw, tone_of("violet", p), s.ta_worked, "Escribí tres cosas que te hicieron bien este mes", { move c => .ResetWorked(move c) })
+            prompt_card(mut v, "pc-letting", p, t, "Lo que suelto", "Algo que ya no querés cargar el año que viene", .Sprout, tone_of("emerald", p), s.ta_letting, "Algo que ya no querés cargar el año que viene", { move c => .ResetLetting(move c) })
+            prompt_card(mut v, "pc-intention", p, t, "Mi intención", "Una palabra o frase para el mes que empieza", .Sun, tone_of("gold", p), s.ta_intention, "Una palabra o frase para el mes que empieza", { move c => .ResetIntention(move c) })
+        }
+        v.grid("reset-bottom", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols_b) { mut v =>
+            panel(mut v, "mood-card", p, t, true, 22.0, 4.0, true) { mut v =>
+                display(mut v, "mood-title", "Tu ánimo", t, 22.0, 28.0, p.ink)
+                label(mut v, "mood-sub", "¿Cómo cerrás el mes?", t, 12.5, ui.FACE_REGULAR, p.ink2)
+                v.spacer("mood-gap", .Hug, .Fixed { pt: 8.0 })
+                v.col("mood-list", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                    for i in 0..5u64 {
+                        mood_row(mut v, "mood-${i}", moods[i], tone_of(mtones[i], p), s.rst_mood == moods[i], p, t)
+                    }
+                }
+            }
+            panel(mut v, "diary-card", p, t, true, 22.0, 4.0, true) { mut v =>
+                display(mut v, "diary-title", "Lo mejor de ${month_name}", t, 22.0, 28.0, p.ink)
+                label(mut v, "diary-k", "Diario", t, 12.5, ui.FACE_REGULAR, p.ink2)
+                v.spacer("diary-gap", .Hug, .Fixed { pt: 4.0 })
+                poraui.text_area_with_hint(mut v, "diary-ta", "Lo mejor de ${month_name}", "¿Qué momento del mes querés recordar?", s.ta_diary, 150.0, t, poraui.Input { min_height: 150.0 }, { move c => .ResetDiary(move c) })
+                label(mut v, "diary-meta", "Se guarda con tu Reset de ${month_name}", t, 11.0, ui.FACE_MEDIUM, p.ink3)
+                v.spacer("mini-gap", .Hug, .Fixed { pt: 10.0 })
+                v.row("mini-grid", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    mini_stat(mut v, "mini-ev", p, t, "Días especiales", "${pumpum.domain.month_event_count(s.data, month)} eventos guardados", p.gold)
+                    mini_stat(mut v, "mini-hab", p, t, "Hábitos completados", "${pumpum.domain.month_habit_marks(s.data, month)} marcas este mes", p.accent)
+                    mini_stat(mut v, "mini-goals", p, t, "Metas activas", "${s.data.goals.len()} metas en camino", p.emerald_bright)
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Visión (frame Doop vision-desktop) ----------------
+
+/// Disco plano translúcido (círculos decorativos de las piezas de Visión).
+priv fn disc(mut ctx: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, col: ui.Color) {
+    let seg: u64 = 40u64
+    let c0 = ui.canvas.Pt.new(cx, cy)
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    for i in 0..seg {
+        let a0 = (i.to_f32() / seg.to_f32()) * std.f32.TAU
+        let a1 = ((i + 1u64).to_f32() / seg.to_f32()) * std.f32.TAU
+        let (s0, co0) = std.f32.sin_cos(a0)
+        let (s1, co1) = std.f32.sin_cos(a1)
+        let p0 = ui.canvas.Pt.new(cx + co0 * r, cy + s0 * r)
+        let p1 = ui.canvas.Pt.new(cx + co1 * r, cy + s1 * r)
+        ctx.tri_solid(c0, p0, p1, col, sharp)
+    }
+}
+
+/// Pieza del tablero: degradado del tono, dos círculos translúcidos, etiqueta y título.
+priv fn vision_tile(mut v: ui.View<Msg>, key: str, item: pumpum.domain.VisionItem, tw: f32, th: f32, t: poraui.theme.Theme) {
+    let tt = tile_tone(item.theme)
+    let on_tile: poraui.core.RgbaColor = if tt.on_dark { c(0xFFFFFFFF) } else { c(0x2A1B4DFF) }
+    let tag_bg: poraui.core.RgbaColor = if tt.on_dark { c(0xFFFFFF3D) } else { c(0xFFFFFFA6) }
+    let st = ui.Style {
+        gradient: .Some(ui.Gradient { from: poraui.ink(tt.from), to: poraui.ink(tt.to), vertical: false }),
+        radius: 24.0,
+        shadow_blur: 24.0,
+        shadow_dy: 10.0,
+        shadow_alpha: if t.is_dark() { 0.30 } else { 0.14 },
+        clip_children: true,
+    }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, min_h: th, style: v.style(st) }) { mut v =>
+        // círculos translúcidos como el VisionTile del frame: uno arriba a la derecha y otro
+        // abajo al centro, recortados por el borde redondeado del tile
+        v.canvas_static("deco", ui.Size { w: tw, h: th }) { mut ctx =>
+            disc(mut ctx, tw * 0.87, th * 0.15, tw * 0.40, ui.Color.from_rgb(0xFFFFFFu32, 0.13))
+            disc(mut ctx, tw * 0.44, th * 1.03, tw * 0.33, ui.Color.from_rgb(0xFFFFFFu32, 0.10))
+        }
+        v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.all(18.0) }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                if !item.tag.is_empty() {
+                    v.row("tag", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: v.style(ui.Style { bg: .Some(poraui.ink(tag_bg)), corners: .Capsule }) }) { mut v =>
+                        label(mut v, "lbl", item.tag, t, 11.0, ui.FACE_SEMIBOLD, on_tile)
+                    }
+                }
+                v.spacer("sp", .Fill, .Hug)
+                v.row("del", ui.Box {
+                    w: .Fixed { pt: 30.0 },
+                    h: .Fixed { pt: 30.0 },
+                    align: .Center,
+                    justify: .Center,
+                    style: v.style(ui.Style { bg: .Some(poraui.ink(c(0xFFFFFF33))), corners: .Circle, hover_bg: .Some(poraui.ink(c(0xFFFFFF5C))) }),
+                }) { mut v =>
+                    let go: Msg = .VisDel(item.id)
+                    v.on_click(go)
+                    poraui.pora_icon(mut v, "ico", .Trash2, 14.0, on_tile, "")
+                }
+                v.describe(ui.READ_ONLY, "Borrar ${item.title}")
+            }
+            v.spacer("sp", .Hug, .Fill)
+            label(mut v, "title", item.title, t, 22.0, ui.FACE_SEMIBOLD, on_tile)
+        }
+    }
+    v.describe(ui.READ_ONLY, item.title)
+}
+
+/// Muestra de tono elegible para la pieza nueva.
+priv fn vis_tone_pick(mut v: ui.View<Msg>, key: str, idx: u64, active: bool, p: Pal) {
+    let tt = tile_tone(idx)
+    let st = ui.Style {
+        bg: .Some(poraui.ink(tt.from)),
+        corners: .Circle,
+        border_w: if active { 2.0 } else { 0.0 },
+        border: .Some(poraui.ink(p.glass_strong)),
+        shadow_blur: if active { 8.0 } else { 0.0 },
+        shadow_dy: if active { 3.0 } else { 0.0 },
+        shadow_alpha: if active { 0.18 } else { 0.0 },
+    }
+    v.row(key, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
+        let go: Msg = .VisTheme(idx)
+        v.on_click(go)
+        if active {
+            poraui.pora_icon(mut v, "chk", .Check, 11.0, c(0xFFFFFFFF), "", 2.6)
+        } else {
+            v.spacer("fill", .Fill, .Fill)
+        }
+    }
+    v.describe(ui.READ_ONLY, "Tono ${idx}")
+}
+
+priv fn draw_vision(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let p = pal(t.is_dark())
+    let cols: [ui.GridTrack; 3] = [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]
+    // medida de cada pieza para que las filas llenen la ventana (el canvas decorativo necesita el tamaño exacto)
+    let n_items = s.data.vision.len()
+    let rows = if n_items == 0u64 { 1u64 } else { (n_items + 2u64) / 3u64 }
+    let tw = std.f32.max(180.0, (v.width() - 368.0) / 3.0)
+    let th = std.f32.max(220.0, (v.height() - 184.0 - (rows - 1u64).to_f32() * 12.0) / rows.to_f32())
+    v.col("vision", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        if s.vis_form {
+            panel(mut v, "vb-form", p, t, true, 16.0, 8.0, false) { mut v =>
+                v.row("vb-form-row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    poraui.input(mut v, "vb-f-title", "Título (ej. Viajar a la montaña)", s.vis_title, t, poraui.Input { min_height: 38.0 }) { move value => .VisTitle { value: move value } }
+                    poraui.input(mut v, "vb-f-tag", "Etiqueta (ej. Aventura)", s.vis_tag, t, poraui.Input { width: .Fixed { pt: 180.0 }, min_height: 38.0 }) { move value => .VisTag { value: move value } }
+                    v.row("vb-tones", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        for i in 0..6u64 {
+                            vis_tone_pick(mut v, "vt-${i}", i, s.vis_theme == i, p)
+                        }
+                    }
+                    v.spacer("sp", .Fill, .Hug)
+                    poraui.button(mut v, "vb-f-add", "Agregar", t, poraui.Button { variant: .Primary, size: .Sm, min_height: 38.0, icon: .Some(.Plus) }, .VisAdd)
+                    poraui.button(mut v, "vb-f-cancel", "Cancelar", t, poraui.Button { variant: .Outline, size: .Sm, min_height: 38.0 }, .VisFormToggle)
+                }
+            }
+        }
+        panel_tall(mut v, "vb-card", p, 18.0, 0.0) { mut v =>
+            if s.data.vision.len() == 0u64 {
+                label(mut v, "vb-empty", "Tu tablero está vacío. Sumá una imagen de lo que querés atraer este año con Agregar.", t, 13.0, ui.FACE_REGULAR, p.ink3)
+            } else {
+                v.grid("vision-grid", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, cols) { mut v =>
+                    for i in 0..s.data.vision.len() {
+                        let item = s.data.vision[i]
+                        vision_tile(mut v, "vt-${item.id}", item, tw, th, t)
+                    }
+                }
+            }
+        }
+    }
+}
+
 priv fn screen_name(sc: Screen) -> str {
     match sc {
         .Hoy => "Hoy",
@@ -1291,13 +1601,15 @@ priv fn draw_soon(s: Model, mut v: ui.View<Msg>, sc: Screen) {
         poraui.heading(mut v, "soon-title", screen_name(sc), t, .H1)
         panel(mut v, "soon-card", p, t, true, 24.0, 10.0, false) { mut v =>
             poraui.card_title(mut v, "Pantalla en construcción", t)
-            poraui.card_description(mut v, "Ya están portadas Hoy, Calendario, Metas y Hábitos con PoraUI. El resto sigue la misma receta: componentes de PoraUI + las mutaciones puras de pumpum.domain.", t)
+            poraui.card_description(mut v, "Ya están portadas Hoy, Calendario, Metas, Hábitos, Reset y Visión con PoraUI. El resto sigue la misma receta: componentes de PoraUI + las mutaciones puras de pumpum.domain.", t)
             v.row("soon-chips", ui.Box { gap: 8.0 }) { mut v =>
                 poraui.chip(mut v, "s1", "Hoy ✓", t, poraui.Chip { color: .Success, icon: .Some(.CircleCheck) })
                 poraui.chip(mut v, "s2", "Calendario ✓", t, poraui.Chip { color: .Success, icon: .Some(.CircleCheck) })
                 poraui.chip(mut v, "s3", "Metas ✓", t, poraui.Chip { color: .Success, icon: .Some(.CircleCheck) })
                 poraui.chip(mut v, "s4", "Hábitos ✓", t, poraui.Chip { color: .Success, icon: .Some(.CircleCheck) })
-                poraui.chip(mut v, "s5", "Resto: siguiente fase", t, poraui.Chip { color: .Default, icon: .Some(.Clock) })
+                poraui.chip(mut v, "s5", "Reset ✓", t, poraui.Chip { color: .Success, icon: .Some(.CircleCheck) })
+                poraui.chip(mut v, "s6", "Visión ✓", t, poraui.Chip { color: .Success, icon: .Some(.CircleCheck) })
+                poraui.chip(mut v, "s7", "Resto: siguiente fase", t, poraui.Chip { color: .Default, icon: .Some(.Clock) })
             }
         }
     }
@@ -1324,6 +1636,8 @@ priv fn draw(s: Model, mut v: ui.View<Msg>) {
                     .Metas => draw_metas(s, mut v),
                     .Calendario => draw_calendario(s, mut v),
                     .Habitos => draw_habitos(s, mut v),
+                    .Reset => draw_reset(s, mut v),
+                    .Vision => draw_vision(s, mut v),
                     other => draw_soon(s, mut v, other),
                 }
             }
@@ -1423,6 +1737,45 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
             pumpum.domain.habit_toggle(mut s.data, pumpum.domain.HabitToggle { habit_id: habit, date: date })
             let _ = save_data(s.data)
         }
+        .ResetWorked(change) => { let _ = s.ta_worked.apply(change) }
+        .ResetLetting(change) => { let _ = s.ta_letting.apply(change) }
+        .ResetIntention(change) => { let _ = s.ta_intention.apply(change) }
+        .ResetDiary(change) => { let _ = s.ta_diary.apply(change) }
+        .ResetMood { mood } => {
+            s.rst_mood = if s.rst_mood == mood { "" } else { mood }
+        }
+        .ResetSave => {
+            let m = s.rst_month
+            pumpum.domain.reset_save(mut s.data, pumpum.domain.ResetSave {
+                month: m.clone(),
+                worked: s.ta_worked.value().to_owned(),
+                letting_go: s.ta_letting.value().to_owned(),
+                intention: s.ta_intention.value().to_owned(),
+                mood: s.rst_mood.clone(),
+                diary: s.ta_diary.value().to_owned(),
+            })
+            let _ = save_data(s.data)
+        }
+        .VisFormToggle => { s.vis_form = !s.vis_form }
+        .VisTitle { value } => { s.vis_title = value }
+        .VisTag { value } => { s.vis_tag = value }
+        .VisTheme(i) => { s.vis_theme = i }
+        .VisAdd => {
+            let title = s.vis_title.trim()
+            if title.len() > 0u64 {
+                let tag = s.vis_tag.trim()
+                let th = s.vis_theme
+                pumpum.domain.vision_add(mut s.data, pumpum.domain.VisionAdd { title: title.clone(), tag: tag.clone(), theme: th })
+                s.vis_title = ""
+                s.vis_tag = ""
+                s.vis_form = false
+                let _ = save_data(s.data)
+            }
+        }
+        .VisDel(id) => {
+            pumpum.domain.vision_delete(mut s.data, pumpum.domain.IdPayload { id: id })
+            let _ = save_data(s.data)
+        }
         .Noop => {}
         .ToggleTheme => {
             let dark = s.theme.is_dark()
@@ -1460,9 +1813,11 @@ pub fn main() -> u8 {
         let today = local_today()
         let cal_month = pumpum.domain.month_of(today)
         let cal_sel = today.clone()
+        let rst_month = pumpum.domain.month_of(today)
         let data = load_data()
+        let r0 = pumpum.domain.reset_for(data, rst_month)
         let sc = std.sys.Env.var("GOALS_PORA_SCREEN") ?? ""
-        let screen: Screen = if sc == "metas" { .Metas } else if sc == "calendario" { .Calendario } else if sc == "habitos" { .Habitos } else { .Hoy }
+        let screen: Screen = if sc == "metas" { .Metas } else if sc == "calendario" { .Calendario } else if sc == "habitos" { .Habitos } else if sc == "reset" { .Reset } else if sc == "vision" { .Vision } else { .Hoy }
         let dark = std.sys.Env.var("GOALS_PORA_DARK") is .Some
         let model = Model {
             data,
@@ -1481,6 +1836,16 @@ pub fn main() -> u8 {
             hab_form: false,
             hab_title: "",
             hab_cat: "",
+            rst_month: rst_month,
+            rst_mood: r0.mood.clone(),
+            ta_worked: poraui.TextAreaState.new(r0.worked.clone()),
+            ta_letting: poraui.TextAreaState.new(r0.letting_go.clone()),
+            ta_intention: poraui.TextAreaState.new(r0.intention.clone()),
+            ta_diary: poraui.TextAreaState.new(r0.diary.clone()),
+            vis_form: false,
+            vis_title: "",
+            vis_tag: "",
+            vis_theme: 0u64,
         }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
