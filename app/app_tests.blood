@@ -666,3 +666,92 @@ test "los derivados de Health salen de los registros reales" {
     assert d.settings.name == "Kanna"
     assert d.transactions.len() == 0u64
 }
+
+test "ajustes: acento, idioma e inicial normalizados y settings_save preserva el resto" {
+    // acentos de Configuración: "summit" (semilla) es el violeta; desconocidos caen a violeta
+    assert pumpum.domain.accent_key("summit") == "violet"
+    assert pumpum.domain.accent_key("violet") == "violet"
+    assert pumpum.domain.accent_key("lilac") == "lilac"
+    assert pumpum.domain.accent_key("gold") == "gold"
+    assert pumpum.domain.accent_key("green") == "green"
+    assert pumpum.domain.accent_key("rose") == "rose"
+    assert pumpum.domain.accent_key("turquesa") == "violet"
+    assert pumpum.domain.ACCENTS[0] == "violet"
+    assert pumpum.domain.ACCENTS[4] == "rose"
+
+    // selector de idioma: etiqueta legible y ciclo de 3
+    assert pumpum.domain.language_label("es-LA") == "Español (Latinoamérica)"
+    assert pumpum.domain.language_label("es-ES") == "Español (España)"
+    assert pumpum.domain.language_label("en-US") == "English (US)"
+    assert pumpum.domain.language_label("xx") == "Español (Latinoamérica)"
+    assert pumpum.domain.next_language("es-LA") == "es-ES"
+    assert pumpum.domain.next_language("es-ES") == "en-US"
+    assert pumpum.domain.next_language("en-US") == "es-LA"
+    assert pumpum.domain.next_language("xx") == "es-ES"
+
+    // inicial del avatar: primera letra no vacía en mayúscula; sin nombre queda "?"
+    assert pumpum.domain.initial_of("Camila") == "C"
+    assert pumpum.domain.initial_of("kanna") == "K"
+    assert pumpum.domain.initial_of("  ") == "?"
+    assert pumpum.domain.initial_of("") == "?"
+
+    // settings_save reemplaza solo settings y conserva el resto del AppData
+    let d = full_fixture()
+    pumpum.domain.settings_save(mut d, pumpum.domain.Settings {
+        name: "Camila",
+        word: "Foco",
+        year: 2028,
+        accent: "rose",
+        autostart: true,
+        pin_enabled: true,
+        pin: "4821",
+        language: "es-ES",
+    })
+    assert d.settings.name == "Camila"
+    assert d.settings.word == "Foco"
+    assert d.settings.year == 2028
+    assert d.settings.accent == "rose"
+    assert d.settings.autostart
+    assert d.settings.pin_enabled
+    assert d.settings.pin == "4821"
+    assert d.settings.language == "es-ES"
+    assert d.goals.len() == 1u64
+    assert d.habits.len() == 1u64
+    assert d.transactions.len() == 2u64
+    assert d.notify.daily_time == "09:00"
+    assert d.next_id == 900
+}
+
+test "respaldo: exportar escribe data/goals.export.json y respaldar/importar hace round-trip completo" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let td = std.r#test.TempDir.with_prefix("goals_app_backup")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("GOALS_HOME", home)
+
+            // sin respaldo previo, importar no devuelve nada
+            assert pumpum.domain.backup_file() == "${home}/data/goals.export.json"
+            assert pumpum.domain.import_backup() is .None
+
+            // exportar el fixture completo crea el archivo y el round-trip no pierde campos
+            let d = full_fixture()
+            assert pumpum.domain.export_backup(d)
+            assert std.sys.Fs.exists(pumpum.domain.backup_file()) ?? false
+            let back = pumpum.domain.import_backup()
+            let enc_before = std.json.encode(d)
+            let enc_after = match back {
+                .Some(b) => std.json.encode(b),
+                .None => "sin respaldo",
+            }
+            assert enc_after == enc_before
+
+            // un archivo corrupto no se importa
+            match (try std.sys.Fs.write_atomic(pumpum.domain.backup_file(), std.bytes.of_str("{roto"))) {
+                .Ok(_) => (),
+                .Err(_) => (),
+            }
+            assert pumpum.domain.import_backup() is .None
+        }
+    }
+}

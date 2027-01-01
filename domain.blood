@@ -1461,3 +1461,116 @@ pub fn signed_comma1(v: f64) -> str {
     let txt = comma1(mag)
     if v < 0.0 { "− ${txt}" } else if v > 0.0 { "+ ${txt}" } else { txt }
 }
+
+// ---------------- ajustes, respaldo y acento (pantalla Configuración) ----------------
+
+/// Versión visible en Configuración (la misma que reporta /api/system).
+pub const APP_VERSION: str = "0.3.2"
+
+/// URL pública de Tailscale con la que se accede desde el celular.
+pub fn public_url() -> str needs { std.sys.Env } {
+    std.sys.Env.var("GOALS_PUBLIC_URL") ?? "https://geto-1.taile47ce8.ts.net:8444"
+}
+
+/// Acentos ofrecidos por los swatches de Configuración (orden del frame Doop).
+pub const ACCENTS: [str; 5] = ["violet", "lilac", "gold", "green", "rose"]
+
+/// Clave de acento normalizada: la semilla usa "summit" y equivale a "violet";
+/// cualquier valor desconocido cae a "violet".
+pub fn accent_key(name: str) -> str {
+    if name == "summit" || name == "violet" { "violet" }
+    else if name == "lilac" { "lilac" }
+    else if name == "gold" { "gold" }
+    else if name == "green" || name == "emerald" { "green" }
+    else if name == "rose" { "rose" }
+    else { "violet" }
+}
+
+/// Etiqueta legible del idioma guardado en settings.language.
+pub fn language_label(code: str) -> str {
+    if code == "es-ES" { "Español (España)" }
+    else if code == "en-US" { "English (US)" }
+    else { "Español (Latinoamérica)" }
+}
+
+/// Siguiente idioma del selector (ciclo es-LA → es-ES → en-US → es-LA).
+pub fn next_language(code: str) -> str {
+    if code == "es-LA" { "es-ES" }
+    else if code == "es-ES" { "en-US" }
+    else if code == "en-US" { "es-LA" }
+    else { "es-ES" }
+}
+
+/// Inicial para el avatar: primera letra no vacía en mayúscula; sin nombre queda "?".
+pub fn initial_of(name: str) -> str {
+    for ch in name.chars() {
+        if ch == 32u32 || ch == 9u32 || ch == 10u32 || ch == 13u32 { continue }
+        let mapped: u32 = if ch >= 97u32 && ch <= 122u32 { ch - 32u32 } else { ch }
+        let out = ""
+        std.text.push_scalar(mut out, mapped)
+        return out
+    }
+    "?"
+}
+
+/// Única puerta para guardar settings: reemplaza settings y conserva el resto del AppData.
+pub fn settings_save(mut d: AppData, p: Settings) {
+    d.settings = p.clone()
+}
+
+/// Ruta del respaldo exportado: <GOALS_HOME o exe dir>/data/goals.export.json.
+pub fn backup_file() -> str needs { std.sys.Env, std.sys.Process } {
+    "${data_home()}/data/goals.export.json"
+}
+
+/// Escribe el AppData completo como respaldo JSON en data/goals.export.json.
+pub fn export_backup(d: AppData) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let dir = "${data_home()}/data"
+    let made: Option<bool> = try { std.sys.Fs.make_dir_all(dir)?; true }
+    match made {
+        .Some(_) => (),
+        .None => return false,
+    }
+    match (try std.sys.Fs.write_atomic(backup_file(), std.bytes.of_str(std.json.encode(d)))) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+/// Lee data/goals.export.json completo; .None si falta, está corrupto o no decodifica.
+pub fn import_backup() -> Option<AppData> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path = backup_file()
+    let exists = std.sys.Fs.exists(path) ?? false
+    if !exists { return .None }
+    let read_ok: Option<str> = try std.sys.Fs.read_text(path)
+    let text = match read_ok {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    match (try std.json.decode<AppData>(text)) {
+        .Ok(d) => .Some(d),
+        .Err(_) => .None,
+    }
+}
+
+/// Crea o desactiva el acceso directo de inicio de Windows (misma copia que usa el servidor:
+/// %APPDATA%/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs).
+pub fn autostart_apply(enabled: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let appdata = std.sys.Env.var("APPDATA") ?? "C:/Users/juans/AppData/Roaming"
+    let path = "${appdata}/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs"
+    if enabled {
+        let exe = std.sys.Env.var("GOALS_EXE") ?? "${exe_dir()}/goals.exe"
+        let content = "Set sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"\"\"${exe}\"\"\", 0, False\r\n"
+        match (try std.sys.Fs.write_atomic(path, std.bytes.of_str(content))) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    } else {
+        let exists = std.sys.Fs.exists(path) ?? false
+        if !exists { return true }
+        match (try std.sys.Fs.rename(path, "${path}.off")) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    }
+}
