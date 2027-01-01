@@ -1,0 +1,886 @@
+namespace pumpum.domain
+
+// Goals — dominio compartido: structs de datos, semilla, rutas de datos, mutaciones
+// puras, recordatorios y derivados (racha, puntos, nivel, hitos).
+// Lo usan el servidor JSON (pumpum.main), los tests y la app nativa (pumpum.app).
+
+// ---------------- modelos ----------------
+@derive(std.Json)
+pub struct Settings {
+    pub name: str,
+    pub word: str,
+    pub year: u64,
+    pub accent: str,
+    pub autostart: bool,
+    pub pin_enabled: bool,
+    pub pin: str,
+    pub language: str,
+}
+
+@derive(std.Json)
+pub struct Goal {
+    pub id: u64,
+    pub title: str,
+    pub category: str,
+    pub progress: u64,
+    pub due: str,
+    pub note: str,
+    pub milestones: Vec<Milestone>,
+}
+
+@derive(std.Json)
+pub struct Milestone {
+    pub id: u64,
+    pub title: str,
+    pub done: bool,
+}
+
+@derive(std.Json)
+pub struct Habit {
+    pub id: u64,
+    pub title: str,
+    pub category: str,
+    pub color: str,
+}
+
+@derive(std.Json)
+pub struct HabitLog {
+    pub habit_id: u64,
+    pub date: str,
+    pub done: bool,
+}
+
+@derive(std.Json)
+pub struct Event {
+    pub id: u64,
+    pub date: str,
+    pub time: str,
+    pub title: str,
+    pub color: str,
+}
+
+@derive(std.Json)
+pub struct Transaction {
+    pub id: u64,
+    pub date: str,
+    pub title: str,
+    pub category: str,
+    pub flow: str,
+    pub amount: i64,
+}
+
+@derive(std.Json)
+pub struct HealthDay {
+    pub date: str,
+    pub water: u64,
+    pub sleep: f64,
+    pub mood: str,
+    pub weight: f64,
+    pub note: str,
+}
+
+@derive(std.Json)
+pub struct ResetEntry {
+    pub month: str,
+    pub worked: str,
+    pub letting_go: str,
+    pub intention: str,
+    pub mood: str,
+    pub diary: str,
+}
+
+@derive(std.Json)
+pub struct VisionItem {
+    pub id: u64,
+    pub title: str,
+    pub tag: str,
+    pub theme: u64,
+}
+
+@derive(std.Json)
+pub struct FocusTask {
+    pub id: u64,
+    pub date: str,
+    pub text: str,
+    pub done: bool,
+    pub priority: bool,
+}
+
+@derive(std.Json)
+pub struct SavingsGoal {
+    pub name: str,
+    pub target: i64,
+}
+
+@derive(std.Json)
+pub struct NotifySettings {
+    pub daily_enabled: bool,
+    pub daily_time: str,
+    pub events_enabled: bool,
+    pub events_lead: u64,
+    pub reset_enabled: bool,
+    pub achievements_enabled: bool,
+    pub system_toasts: bool,
+}
+
+@derive(std.Json)
+pub struct Notification {
+    pub id: u64,
+    pub kind: str,
+    pub title: str,
+    pub body: str,
+    pub at: str,
+    pub route: str,
+    pub read: bool,
+}
+
+@derive(std.Json)
+pub struct AppData {
+    pub settings: Settings,
+    pub goals: Vec<Goal>,
+    pub habits: Vec<Habit>,
+    pub habit_logs: Vec<HabitLog>,
+    pub events: Vec<Event>,
+    pub transactions: Vec<Transaction>,
+    pub health: Vec<HealthDay>,
+    pub resets: Vec<ResetEntry>,
+    pub vision: Vec<VisionItem>,
+    pub focus: Vec<FocusTask>,
+    pub savings: SavingsGoal,
+    pub notify: NotifySettings,
+    pub notifications: Vec<Notification>,
+    pub sent: Vec<str>,
+    pub next_id: u64,
+}
+
+// ---------------- payloads de las mutaciones ----------------
+@derive(Copy, std.Json)
+pub struct IdPayload { pub id: u64 }
+
+@derive(std.Json)
+pub struct HabitAdd { pub title: str, pub category: str, pub color: str }
+
+@derive(std.Json)
+pub struct HabitToggle { pub habit_id: u64, pub date: str }
+
+@derive(std.Json)
+pub struct GoalAdd { pub title: str, pub category: str, pub due: str, pub note: str }
+
+@derive(std.Json)
+pub struct GoalUpdate { pub id: u64, pub title: str, pub category: str, pub due: str, pub note: str, pub progress: u64 }
+
+@derive(std.Json)
+pub struct MilestoneAdd { pub goal_id: u64, pub title: str }
+
+@derive(Copy, std.Json)
+pub struct MilestoneRef { pub goal_id: u64, pub milestone_id: u64 }
+
+@derive(std.Json)
+pub struct EventAdd { pub date: str, pub time: str, pub title: str, pub color: str }
+
+@derive(std.Json)
+pub struct TransactionAdd { pub date: str, pub title: str, pub category: str, pub flow: str, pub amount: i64 }
+
+@derive(std.Json)
+pub struct SavingsPayload { pub name: str, pub target: i64 }
+
+@derive(std.Json)
+pub struct HealthSave { pub date: str, pub water: u64, pub sleep: f64, pub mood: str, pub weight: f64, pub note: str }
+
+@derive(std.Json)
+pub struct ResetSave { pub month: str, pub worked: str, pub letting_go: str, pub intention: str, pub mood: str, pub diary: str }
+
+@derive(std.Json)
+pub struct VisionAdd { pub title: str, pub tag: str, pub theme: u64 }
+
+@derive(std.Json)
+pub struct FocusAdd { pub date: str, pub text: str, pub priority: bool }
+
+@derive(Copy, std.Json)
+pub struct FocusToggle { pub id: u64 }
+
+@derive(std.Json)
+pub struct FocusSet { pub date: str, pub text: str }
+
+// ---------------- paths & defaults ----------------
+pub fn exe_dir() -> str needs { std.sys.Process } {
+    match (try std.sys.Process.self_path()) {
+        .Ok(p) => match std.path.parent_view_in(std.path.host_flavor(), p) {
+            .Some(d) => d.to_owned(),
+            .None => ".",
+        },
+        .Err(_) => ".",
+    }
+}
+
+pub fn data_home() -> str needs { std.sys.Env, std.sys.Process } {
+    std.sys.Env.var("GOALS_HOME") ?? exe_dir()
+}
+
+pub fn data_file() -> str needs { std.sys.Env, std.sys.Process } {
+    "${data_home()}/data/goals.json"
+}
+
+pub fn default_settings() -> Settings {
+    Settings {
+        name: "Kanna",
+        word: "Optimista",
+        year: 2027,
+        accent: "summit",
+        autostart: false,
+        pin_enabled: false,
+        pin: "",
+        language: "es-LA",
+    }
+}
+
+/// Estado vacío cuando no hay data/goals.json legible: todos los campos con defaults.
+pub fn empty_data() -> AppData {
+    AppData {
+        settings: Settings { name: "Kanna", word: "Optimista", year: 2027, accent: "summit", autostart: false, pin_enabled: false, pin: "", language: "es-LA" },
+        goals: [], habits: [], habit_logs: [], events: [], transactions: [], health: [], resets: [], vision: [], focus: [],
+        savings: SavingsGoal { name: "", target: 0 },
+        notify: NotifySettings { daily_enabled: false, daily_time: "09:00", events_enabled: false, events_lead: 0, reset_enabled: false, achievements_enabled: false, system_toasts: false },
+        notifications: [], sent: [], next_id: 1,
+    }
+}
+
+pub fn default_data() -> AppData {
+    // Starter content for a fresh install (dates around the end of December 2026).
+    AppData {
+        settings: default_settings(),
+        goals: [
+            Goal { id: 101, title: "Correr una media maratón", category: "Salud", progress: 0, due: "Anual", note: "Entrenar 4 veces por semana", milestones: [
+                Milestone { id: 111, title: "Correr 5 km sin parar", done: true },
+                Milestone { id: 112, title: "Reservar la cancha del sábado", done: false },
+                Milestone { id: 113, title: "Completar 10 km", done: false },
+            ] },
+            Goal { id: 102, title: "Abrir mi emprendimiento", category: "Trabajo", progress: 0, due: "Anual", note: "Lanzar la tienda online", milestones: [
+                Milestone { id: 114, title: "Definir precio del producto", done: true },
+                Milestone { id: 115, title: "Armar el catálogo", done: false },
+            ] },
+            Goal { id: 103, title: "Leer 24 libros", category: "Aprendizaje", progress: 0, due: "Anual", note: "Terminar \"Hábitos atómicos\"", milestones: [
+                Milestone { id: 116, title: "Escribir capítulo 6", done: false },
+                Milestone { id: 117, title: "Elegir el próximo libro", done: true },
+            ] },
+        ],
+        habits: [
+            Habit { id: 1, title: "Beber 2L de agua", category: "Salud", color: "info" },
+            Habit { id: 2, title: "Meditar 10 minutos", category: "Mente", color: "lilac" },
+            Habit { id: 3, title: "Caminar 8.000 pasos", category: "Movimiento", color: "emerald" },
+            Habit { id: 4, title: "Leer 20 páginas", category: "Aprendizaje", color: "gold" },
+            Habit { id: 5, title: "Dormir antes de las 23", category: "Descanso", color: "rose" },
+        ],
+        habit_logs: [
+            HabitLog { habit_id: 1, date: "2026-12-26", done: true }, HabitLog { habit_id: 1, date: "2026-12-27", done: true }, HabitLog { habit_id: 1, date: "2026-12-28", done: true }, HabitLog { habit_id: 1, date: "2026-12-29", done: true }, HabitLog { habit_id: 1, date: "2026-12-30", done: true },
+            HabitLog { habit_id: 2, date: "2026-12-26", done: true }, HabitLog { habit_id: 2, date: "2026-12-27", done: true }, HabitLog { habit_id: 2, date: "2026-12-29", done: true }, HabitLog { habit_id: 2, date: "2026-12-30", done: true },
+            HabitLog { habit_id: 3, date: "2026-12-26", done: true }, HabitLog { habit_id: 3, date: "2026-12-28", done: true }, HabitLog { habit_id: 3, date: "2026-12-29", done: true }, HabitLog { habit_id: 3, date: "2026-12-30", done: true },
+            HabitLog { habit_id: 4, date: "2026-12-26", done: true }, HabitLog { habit_id: 4, date: "2026-12-27", done: true }, HabitLog { habit_id: 4, date: "2026-12-28", done: true }, HabitLog { habit_id: 4, date: "2026-12-29", done: true },
+            HabitLog { habit_id: 5, date: "2026-12-27", done: true }, HabitLog { habit_id: 5, date: "2026-12-28", done: true }, HabitLog { habit_id: 5, date: "2026-12-29", done: true },
+        ],
+        events: [
+            Event { id: 201, date: "2026-12-29", time: "09:00", title: "Revisión de metas del mes", color: "summit" },
+            Event { id: 202, date: "2026-12-29", time: "14:00", title: "Cumpleaños de Sofi", color: "gold" },
+            Event { id: 203, date: "2026-12-30", time: "20:00", title: "Cena familiar", color: "emerald" },
+            Event { id: 204, date: "2026-12-31", time: "22:00", title: "Ritual de Reset", color: "rose" },
+            Event { id: 205, date: "2027-01-05", time: "10:00", title: "Cierre de trimestre", color: "emerald" },
+            Event { id: 206, date: "2027-01-12", time: "09:00", title: "Viaje a la costa", color: "gold" },
+        ],
+        transactions: [
+            Transaction { id: 301, date: "2026-12-01", title: "Sueldo diciembre", category: "Ingreso", flow: "income", amount: 820000 },
+            Transaction { id: 302, date: "2026-12-03", title: "Alquiler", category: "Hogar", flow: "expense", amount: 310000 },
+            Transaction { id: 303, date: "2026-12-06", title: "Supermercado", category: "Comida", flow: "expense", amount: 64300 },
+            Transaction { id: 304, date: "2026-12-11", title: "Café con Sofi", category: "Salidas", flow: "expense", amount: 6500 },
+            Transaction { id: 305, date: "2026-12-15", title: "Freelance diseño", category: "Ingreso", flow: "income", amount: 120000 },
+            Transaction { id: 306, date: "2026-12-19", title: "Curso de cerámica", category: "Aprendizaje", flow: "expense", amount: 28000 },
+            Transaction { id: 307, date: "2026-12-22", title: "Supermercado", category: "Comida", flow: "expense", amount: 64100 },
+            Transaction { id: 308, date: "2026-12-27", title: "Salida al cine", category: "Salidas", flow: "expense", amount: 18500 },
+        ],
+        health: [
+            HealthDay { date: "2026-12-24", water: 5, sleep: 6.5, mood: "Tranquila", weight: 62.8, note: "" },
+            HealthDay { date: "2026-12-25", water: 6, sleep: 7.2, mood: "Con energía", weight: 62.7, note: "" },
+            HealthDay { date: "2026-12-26", water: 7, sleep: 8.1, mood: "Tranquila", weight: 62.6, note: "" },
+            HealthDay { date: "2026-12-27", water: 6, sleep: 7.4, mood: "Con energía", weight: 62.6, note: "" },
+            HealthDay { date: "2026-12-28", water: 6, sleep: 6.9, mood: "Un poco cansada", weight: 62.5, note: "" },
+            HealthDay { date: "2026-12-29", water: 7, sleep: 8.4, mood: "Tranquila", weight: 62.4, note: "" },
+            HealthDay { date: "2026-12-30", water: 6, sleep: 7.8, mood: "Tranquila", weight: 62.4, note: "Dormí mejor esta semana. El domingo caminé 40 minutos al sol y me sentí con mucha más energía." },
+        ],
+        resets: [
+            ResetEntry { month: "2026-12", worked: "1. Las caminatas del domingo\n2. Hablar con mi hermana\n3. Cocinar para mí", letting_go: "La exigencia de tener todo bajo control.", intention: "Empezar por mí, sin culpa.", mood: "Expectante", diary: "El 12 de diciembre fui a la playa con mamá y nos reímos hasta que se hizo de noche. Ese día entendí que quiero más días así el año que viene." },
+        ],
+        vision: [
+            VisionItem { id: 401, title: "Viajar a la montaña", tag: "Aventura", theme: 0 },
+            VisionItem { id: 402, title: "Un hogar con luz", tag: "Hogar", theme: 1 },
+            VisionItem { id: 403, title: "Cuidar mi cuerpo", tag: "Salud", theme: 2 },
+            VisionItem { id: 404, title: "Crear sin miedo", tag: "Creatividad", theme: 3 },
+            VisionItem { id: 405, title: "Tiempo con los míos", tag: "Vínculos", theme: 4 },
+            VisionItem { id: 406, title: "Paz mental", tag: "Bienestar", theme: 5 },
+        ],
+        focus: [
+            FocusTask { id: 501, date: "2026-12-30", text: "Terminar la presentación del proyecto", done: false, priority: true },
+            FocusTask { id: 502, date: "2026-12-30", text: "Llamar al banco", done: true, priority: false },
+            FocusTask { id: 503, date: "2026-12-30", text: "Comprar regalo para mamá", done: false, priority: false },
+        ],
+        savings: SavingsGoal { name: "Viaje a la montaña", target: 500000 },
+        notify: NotifySettings { daily_enabled: true, daily_time: "09:00", events_enabled: true, events_lead: 30, reset_enabled: true, achievements_enabled: true, system_toasts: true },
+        notifications: [
+            Notification { id: 701, kind: "daily", title: "Buen día", body: "Revisá tu prioridad y marcá tus hábitos de hoy.", at: "2026-12-30 09:00", route: "hoy", read: false },
+            Notification { id: 702, kind: "achievement", title: "¡Día completo!", body: "Completaste los 5 hábitos del día.", at: "2026-12-30 21:10", route: "hoy", read: false },
+        ],
+        sent: ["daily:2026-12-30"],
+        next_id: 600,
+    }
+}
+
+// ---------------- notifications ----------------
+pub fn push_notification(mut d: AppData, draft: Notification) -> Notification {
+    let id = d.next_id
+    d.next_id += 1
+    let n = Notification { id, kind: draft.kind.clone(), title: draft.title.clone(), body: draft.body.clone(), at: draft.at.clone(), route: draft.route.clone(), read: false }
+    d.notifications.push(n.clone())
+    while d.notifications.len() > 60 {
+        d.notifications.drop_front(1)
+    }
+    n
+}
+
+pub fn already_sent(d: AppData, key: str) -> bool {
+    for k in d.sent {
+        if k == key { return true }
+    }
+    false
+}
+
+pub fn hhmm_minutes(hm: str) -> i64 {
+    if hm.len() < 5 { return -1 }
+    let hh = std.num.parse_u64(hm[0..2]) ?? 0
+    let mm = std.num.parse_u64(hm[3..5]) ?? 0
+    if hh > 23 || mm > 59 { return -1 }
+    (hh * 60 + mm).to_i64()
+}
+
+pub fn month_key_of(today: str) -> str {
+    if today.len() >= 7 { today[0..7].clone() } else { today.clone() }
+}
+
+pub fn month_name_of(mk: str) -> str {
+    let m = if mk.len() >= 7 { std.num.parse_u64(mk[5..7]) ?? 1 } else { 1 }
+    match m {
+        1 => "enero", 2 => "febrero", 3 => "marzo", 4 => "abril", 5 => "mayo", 6 => "junio",
+        7 => "julio", 8 => "agosto", 9 => "septiembre", 10 => "octubre", 11 => "noviembre", _ => "diciembre",
+    }
+}
+
+pub fn is_last_day_of_month(today: str) -> bool {
+    if today.len() < 10 { return false }
+    let y = std.num.parse_u64(today[0..4]) ?? 0
+    let m = std.num.parse_u64(today[5..7]) ?? 0
+    let day = std.num.parse_u64(today[8..10]) ?? 0
+    let last: u64 = match m {
+        4 => 30, 6 => 30, 9 => 30, 11 => 30,
+        2 => if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 },
+        _ => 31,
+    }
+    day == last
+}
+
+/// Crea las notificaciones que corresponden para la hora local `today` + `hm`.
+/// Deduplica con claves en `d.sent` y devuelve solo las nuevas (para toasts del sistema).
+pub fn check_due(mut d: AppData, today: str, hm: str) -> Vec<Notification> {
+    let out: Vec<Notification> = []
+    let at = "${today} ${hm}"
+    let now_min = hhmm_minutes(hm)
+    if now_min < 0 { return out }
+
+    if d.notify.daily_enabled {
+        let key = "daily:${today}"
+        let target = hhmm_minutes(d.notify.daily_time)
+        if target >= 0 && now_min >= target && !already_sent(d, key) {
+            d.sent.push(key)
+            let done: u64 = 0
+            for l in d.habit_logs {
+                if l.date == today && l.done { done += 1 }
+            }
+            let total = d.habits.len()
+            let pending = if total > done { total - done } else { 0 }
+            let body = if total == 0 {
+                "Definí tu prioridad de hoy y empezá tu primer hábito."
+            } else if pending > 0 {
+                "Tenés ${pending} hábitos por marcar y tu prioridad te espera."
+            } else {
+                "¡Hoy ya está completo! Revisá tu diario o sumá una tarea."
+            }
+            out.push(push_notification(mut d, Notification { id: 0, kind: "daily", title: "Buen día", body: body.clone(), at: at.clone(), route: "hoy", read: false }))
+        }
+    }
+
+    if d.notify.events_enabled {
+        let events = d.events.clone()
+        for ev in events {
+            if ev.date == today && ev.time.len() >= 5 {
+                let ev_min = hhmm_minutes(ev.time)
+                if ev_min >= 0 && now_min <= ev_min {
+                    let diff = ev_min - now_min
+                    if diff.to_u64() <= d.notify.events_lead {
+                        let key = "event:${ev.id}:${today}"
+                        if !already_sent(d, key) {
+                            d.sent.push(key)
+                            let body = if diff == 0 {
+                                "Es ahora (${ev.time})."
+                            } else if diff == 1 {
+                                "Empieza en 1 minuto (${ev.time})."
+                            } else {
+                                "Empieza en ${diff} minutos (${ev.time})."
+                            }
+                            out.push(push_notification(mut d, Notification { id: 0, kind: "event", title: ev.title.clone(), body: body.clone(), at: at.clone(), route: "calendario", read: false }))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if d.notify.reset_enabled && now_min >= 1080 && is_last_day_of_month(today) {
+        let mk = month_key_of(today)
+        let key = "reset:${mk}"
+        if !already_sent(d, key) {
+            d.sent.push(key)
+            let body = "Cerrá ${month_name_of(mk)} con tu Reset: qué funcionó, qué soltás y tu intención."
+            out.push(push_notification(mut d, Notification { id: 0, kind: "reset", title: "Cierre de mes", body: body.clone(), at: at.clone(), route: "reset", read: false }))
+        }
+    }
+
+    while d.sent.len() > 200 {
+        d.sent.drop_front(1)
+    }
+    out
+}
+
+pub fn local_today_hm() -> (str, str) needs { std.sys.Clock } {
+    match (try std.time.local(std.sys.Clock.wall())) {
+        .Ok(dt) => (std.time.format_civil(dt, "%F"), std.time.format_civil(dt, "%H:%M")),
+        .Err(_) => ("", ""),
+    }
+}
+
+pub fn local_hm_or_now() -> str needs { std.sys.Clock } {
+    match (try std.time.local(std.sys.Clock.wall())) {
+        .Ok(dt) => std.time.format_civil(dt, "%H:%M"),
+        .Err(_) => "00:00",
+    }
+}
+
+pub fn local_date_or_empty() -> str needs { std.sys.Clock } {
+    match (try std.time.local(std.sys.Clock.wall())) {
+        .Ok(dt) => std.time.format_civil(dt, "%F"),
+        .Err(_) => "",
+    }
+}
+
+// ---------------- mutations ----------------
+pub fn habit_add(mut d: AppData, p: HabitAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.habits.push(Habit { id, title: p.title.clone(), category: p.category.clone(), color: p.color.clone() })
+}
+
+pub fn habit_toggle(mut d: AppData, p: HabitToggle) needs { std.sys.Clock } {
+    let found = false
+    let now_done = true
+    let habit_title = "Hábito"
+    for h in d.habits {
+        if h.id == p.habit_id { habit_title = h.title.clone() }
+    }
+    for log in mut d.habit_logs {
+        if log.habit_id == p.habit_id && log.date == p.date {
+            log.done = !log.done
+            now_done = log.done
+            found = true
+        }
+    }
+    if !found {
+        d.habit_logs.push(HabitLog { habit_id: p.habit_id, date: p.date.clone(), done: true })
+        now_done = true
+    }
+    // achievements (only on completing, and only for today to avoid noise)
+    if now_done && d.notify.achievements_enabled {
+        let today = p.date.clone()
+        let done: u64 = 0
+        for l in d.habit_logs {
+            if l.date == today && l.done { done += 1 }
+        }
+        let total = d.habits.len()
+        let at = "${today} ${local_hm_or_now()}"
+        if total > 0 && done == total {
+            let key = "allhabits:${today}"
+            if !already_sent(d, key) {
+                d.sent.push(key)
+                let _ = push_notification(mut d, Notification { id: 0, kind: "achievement", title: "¡Día completo!", body: "Completaste los ${total} hábitos de hoy. ¡Increíble!", at: at.clone(), route: "hoy", read: false })
+            }
+        } else if done == 1 {
+            let key = "firsthabit:${today}"
+            if !already_sent(d, key) {
+                d.sent.push(key)
+                let _ = push_notification(mut d, Notification { id: 0, kind: "achievement", title: "Primer paso del día", body: "Marcaste \"${habit_title}\". ¡Así se empieza!", at: at.clone(), route: "hoy", read: false })
+            }
+        }
+    }
+}
+
+pub fn habit_delete(mut d: AppData, p: IdPayload) {
+    d.habits.retain({ h => h.id != p.id })
+    d.habit_logs.retain({ l => l.habit_id != p.id })
+}
+
+pub fn goal_add(mut d: AppData, p: GoalAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.goals.push(Goal { id, title: p.title.clone(), category: p.category.clone(), progress: 0, due: p.due.clone(), note: p.note.clone(), milestones: [] })
+}
+
+pub fn goal_update(mut d: AppData, p: GoalUpdate) {
+    for g in mut d.goals {
+        if g.id == p.id {
+            g.title = p.title.clone()
+            g.category = p.category.clone()
+            g.due = p.due.clone()
+            g.note = p.note.clone()
+            g.progress = p.progress
+        }
+    }
+}
+
+pub fn goal_delete(mut d: AppData, p: IdPayload) {
+    d.goals.retain({ g => g.id != p.id })
+}
+
+pub fn milestone_add(mut d: AppData, p: MilestoneAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    for g in mut d.goals {
+        if g.id == p.goal_id {
+            g.milestones.push(Milestone { id, title: p.title.clone(), done: false })
+        }
+    }
+}
+
+pub fn milestone_toggle(mut d: AppData, p: MilestoneRef) needs { std.sys.Clock } {
+    let now_done = false
+    let m_title = "Hito"
+    let g_title = "Meta"
+    for g in mut d.goals {
+        if g.id == p.goal_id {
+            g_title = g.title.clone()
+            for m in mut g.milestones {
+                if m.id == p.milestone_id {
+                    m.done = !m.done
+                    now_done = m.done
+                    m_title = m.title.clone()
+                }
+            }
+        }
+    }
+    if now_done && d.notify.achievements_enabled {
+        let at = "${local_date_or_empty()} ${local_hm_or_now()}"
+        let _ = push_notification(mut d, Notification { id: 0, kind: "achievement", title: "Hito completado", body: "«${m_title}» en ${g_title}. +10 puntos.", at: at.clone(), route: "metas", read: false })
+    }
+}
+
+pub fn milestone_delete(mut d: AppData, p: MilestoneRef) {
+    for g in mut d.goals {
+        if g.id == p.goal_id {
+            g.milestones.retain({ m => m.id != p.milestone_id })
+        }
+    }
+}
+
+pub fn event_add(mut d: AppData, p: EventAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.events.push(Event { id, date: p.date.clone(), time: p.time.clone(), title: p.title.clone(), color: p.color.clone() })
+}
+
+pub fn event_delete(mut d: AppData, p: IdPayload) {
+    d.events.retain({ e => e.id != p.id })
+}
+
+pub fn transaction_add(mut d: AppData, p: TransactionAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.transactions.push(Transaction { id, date: p.date.clone(), title: p.title.clone(), category: p.category.clone(), flow: p.flow.clone(), amount: p.amount })
+}
+
+pub fn transaction_delete(mut d: AppData, p: IdPayload) {
+    d.transactions.retain({ t => t.id != p.id })
+}
+
+pub fn savings_set(mut d: AppData, p: SavingsPayload) {
+    d.savings = SavingsGoal { name: p.name.clone(), target: p.target }
+}
+
+pub fn health_save(mut d: AppData, p: HealthSave) {
+    let found = false
+    for h in mut d.health {
+        if h.date == p.date {
+            h.water = p.water
+            h.sleep = p.sleep
+            h.mood = p.mood.clone()
+            h.weight = p.weight
+            h.note = p.note.clone()
+            found = true
+        }
+    }
+    if !found {
+        d.health.push(HealthDay { date: p.date.clone(), water: p.water, sleep: p.sleep, mood: p.mood.clone(), weight: p.weight, note: p.note.clone() })
+    }
+}
+
+pub fn reset_save(mut d: AppData, p: ResetSave) {
+    let found = false
+    for r in mut d.resets {
+        if r.month == p.month {
+            r.worked = p.worked.clone()
+            r.letting_go = p.letting_go.clone()
+            r.intention = p.intention.clone()
+            r.mood = p.mood.clone()
+            r.diary = p.diary.clone()
+            found = true
+        }
+    }
+    if !found {
+        d.resets.push(ResetEntry { month: p.month.clone(), worked: p.worked.clone(), letting_go: p.letting_go.clone(), intention: p.intention.clone(), mood: p.mood.clone(), diary: p.diary.clone() })
+    }
+}
+
+pub fn vision_add(mut d: AppData, p: VisionAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.vision.push(VisionItem { id, title: p.title.clone(), tag: p.tag.clone(), theme: p.theme })
+}
+
+pub fn vision_delete(mut d: AppData, p: IdPayload) {
+    d.vision.retain({ v => v.id != p.id })
+}
+
+pub fn focus_add(mut d: AppData, p: FocusAdd) {
+    let id = d.next_id
+    d.next_id += 1
+    d.focus.push(FocusTask { id, date: p.date.clone(), text: p.text.clone(), done: false, priority: p.priority })
+}
+
+pub fn focus_toggle(mut d: AppData, p: FocusToggle) {
+    for f in mut d.focus {
+        if f.id == p.id {
+            f.done = !f.done
+        }
+    }
+}
+
+pub fn focus_delete(mut d: AppData, p: IdPayload) {
+    d.focus.retain({ f => f.id != p.id })
+}
+
+pub fn focus_set(mut d: AppData, p: FocusSet) {
+    // replace the priority task for that date (or create it)
+    let found = false
+    for f in mut d.focus {
+        if f.date == p.date && f.priority {
+            f.text = p.text.clone()
+            f.done = false
+            found = true
+        }
+    }
+    if !found {
+        let id = d.next_id
+        d.next_id += 1
+        d.focus.push(FocusTask { id, date: p.date.clone(), text: p.text.clone(), done: false, priority: true })
+    }
+}
+
+pub fn notification_read(mut d: AppData, id: u64) {
+    for n in mut d.notifications {
+        if id == 0 || n.id == id { n.read = true }
+    }
+}
+
+pub fn notification_clear(mut d: AppData) {
+    d.notifications.clear()
+}
+
+// ---------------- derivados puros ----------------
+pub fn habit_done(d: AppData, habit_id: u64, date: str) -> bool {
+    for log in d.habit_logs {
+        if log.habit_id == habit_id && log.date == date { return log.done }
+    }
+    false
+}
+
+pub fn habits_done_count(d: AppData, date: str) -> u64 {
+    let n: u64 = 0
+    for h in d.habits {
+        if habit_done(d, h.id, date) { n += 1 }
+    }
+    n
+}
+
+pub fn focus_priority(d: AppData, date: str) -> Option<FocusTask> {
+    for f in d.focus {
+        if f.date == date && f.priority && !f.done { return .Some(f.clone()) }
+    }
+    .None
+}
+
+pub fn pending_task_text(d: AppData) -> Option<str> {
+    for f in d.focus {
+        if !f.done && !f.priority { return .Some(f.text.clone()) }
+    }
+    .None
+}
+
+pub fn goal_progress(g: Goal) -> f32 {
+    let total = g.milestones.len()
+    if total == 0 { return 0.0 }
+    let done: u64 = 0
+    for m in g.milestones {
+        if m.done { done += 1 }
+    }
+    done.to_f32() / total.to_f32()
+}
+
+pub fn milestone_totals(d: AppData) -> (u64, u64) {
+    let total: u64 = 0
+    let done: u64 = 0
+    for g in d.goals {
+        for m in g.milestones {
+            total += 1
+            if m.done { done += 1 }
+        }
+    }
+    (total, done)
+}
+
+// ---------------- fechas / racha / puntos ----------------
+pub fn pad2(v: u64) -> str {
+    if v < 10u64 { "0${v}" } else { "${v}" }
+}
+
+pub fn parse_u(s: str, from: u64, n: u64) -> u64 {
+    let result: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let at = from + i
+        if at < s.len() {
+            let b = s.byte(at)
+            if b >= '0' && b <= '9' {
+                result = result * 10u64 + (b - '0').to_u64()
+            }
+        }
+        i += 1u64
+    }
+    result
+}
+
+pub fn weekday(y: u64, m: u64, d: u64) -> u64 {
+    let offsets: [u64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let mm = if m < 1u64 { 1u64 } else if m > 12u64 { 12u64 } else { m }
+    let yy = if mm < 3u64 { y - 1u64 } else { y }
+    (yy + yy / 4u64 - yy / 100u64 + yy / 400u64 + offsets[mm - 1u64] + d) % 7u64
+}
+
+pub fn eyebrow(today: str) -> str {
+    if today.len() < 10u64 { return "HOY" }
+    let y = parse_u(today, 0u64, 4u64)
+    let m = parse_u(today, 5u64, 2u64)
+    let d = parse_u(today, 8u64, 2u64)
+    if m < 1u64 || m > 12u64 { return "HOY" }
+    let wd = weekday(y, m, d)
+    let wnames: [str; 7] = ["DOMINGO", "LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO"]
+    let mnames: [str; 12] = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
+    "${wnames[wd]}, ${d} DE ${mnames[m - 1u64]}"
+}
+
+pub fn days_from_civil(y: u64, m: u64, d: u64) -> i64 {
+    let yy = y.to_i64() - (if m <= 2u64 { 1i64 } else { 0i64 })
+    let era = if yy >= 0i64 { yy / 400i64 } else { (yy - 399i64) / 400i64 }
+    let yoe = yy - era * 400i64
+    let mp = m.to_i64() + (if m > 2u64 { -3i64 } else { 9i64 })
+    let doy = (153i64 * mp + 2i64) / 5i64 + d.to_i64() - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+pub fn civil_from_days(z0: i64) -> (u64, u64, u64) {
+    let z = z0 + 719468i64
+    let era = if z >= 0i64 { z / 146097i64 } else { (z - 146096i64) / 146097i64 }
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let d = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = mp + (if mp < 10i64 { 3i64 } else { -9i64 })
+    let yr = y + (if m <= 2i64 { 1i64 } else { 0i64 })
+    (yr.to_u64(), m.to_u64(), d.to_u64())
+}
+
+pub fn day_of(today: str) -> i64 {
+    if today.len() < 10u64 { return 0i64 }
+    let y = parse_u(today, 0u64, 4u64)
+    let m = parse_u(today, 5u64, 2u64)
+    let d = parse_u(today, 8u64, 2u64)
+    if y < 1900u64 || m < 1u64 || m > 12u64 { return 0i64 }
+    days_from_civil(y, m, d)
+}
+
+pub fn date_of(day: i64) -> str {
+    let (y, m, d) = civil_from_days(day)
+    "${y}-${pad2(m)}-${pad2(d)}"
+}
+
+pub fn day_has_done(d: AppData, date: str) -> bool {
+    for log in d.habit_logs {
+        if log.done && log.date == date { return true }
+    }
+    false
+}
+
+pub fn habit_streak(d: AppData, today: str) -> u64 {
+    let day = day_of(today)
+    if day == 0i64 { return 0u64 }
+    if !day_has_done(d, date_of(day)) { day -= 1i64 }
+    let n: u64 = 0u64
+    while n < 365u64 {
+        if !day_has_done(d, date_of(day)) { break }
+        n += 1u64
+        day -= 1i64
+    }
+    n
+}
+
+pub fn done_log_count(d: AppData) -> u64 {
+    let n: u64 = 0u64
+    for log in d.habit_logs {
+        if log.done { n += 1u64 }
+    }
+    n
+}
+
+pub fn user_points(d: AppData, streak: u64) -> u64 {
+    let (_, ms_done) = milestone_totals(d)
+    done_log_count(d) * 10u64 + ms_done * 10u64 + streak * 4u64
+}
+
+pub fn user_level(points: u64) -> u64 { 1u64 + points / 200u64 }
+
+pub fn first_word(s: str) -> str {
+    let end: u64 = 0u64
+    let found = false
+    for i in 0..s.len() {
+        if !found && s.byte(i) == ' ' {
+            end = i
+            found = true
+        }
+    }
+    if !found { return s.clone() }
+    s[0..end].clone()
+}
