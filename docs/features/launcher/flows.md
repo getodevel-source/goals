@@ -3,15 +3,13 @@ title: Lanzador de escritorio — flows
 owner: TBD
 sources:
   - desktop/goals_launcher.blood
-  - scripts/start.ps1
-  - scripts/stop.ps1
 verified: 74c49c4
 status: current
 ---
 
 # Flows — Lanzador de escritorio
 
-## Arranque del lanzador (servidor caído, arranque, espera)
+## Arranque del lanzador (validaciones, servidor caído, espera, app)
 
 ```mermaid
 sequenceDiagram
@@ -19,118 +17,76 @@ sequenceDiagram
     actor U as Usuario
     participant L as GoalsDesktop.exe (main)
     participant D as app_dir
-    participant U1 as is_server_up (TCP 8787)
+    participant A as GoalsApp.exe
+    participant P as api_up (TCP + curl /api/health)
     participant S as goals.exe
-    participant F as find_browser
+    participant W as wait_api_up
 
     U->>L: abre GoalsDesktop.exe
     L->>D: app_dir() (GOALS_HOME o carpeta del exe)
     D-->>L: dir
-    L->>U1: is_server_up()
-    alt puerto 8787 acepta conexión
-        U1-->>L: true (no se arranca nada)
-    else puerto cerrado
-        U1-->>L: false
-        alt ${dir}/goals.exe existe
+    alt falta ${dir}/GoalsApp.exe
+        L-->>U: stderr "no se encontró ... Compilá con: blood build pumpum.app.main -o .\GoalsApp.exe" + exit 1
+    else existe
+        L->>P: api_up()
+        alt API responde
+            P-->>L: true (no se arranca nada)
+        else no responde y falta ${dir}/goals.exe
+            L-->>U: stderr "la API no responde ... y no se encontró ... Compilá con: blood build pumpum.main -o .\goals.exe" + exit 1
+        else no responde y existe goals.exe
             L->>S: spawn_detached(goals.exe, [], dir)
-            loop hasta 40 comprobaciones, 250 ms entre ellas
-                L->>U1: is_server_up()
-                alt conecta
-                    U1-->>L: true → break
-                else sigue cerrado
-                    L->>L: sleep 250 ms, i = i + 1
+            L->>W: espera hasta 60 x 250 ms
+            loop cada 250 ms
+                W->>P: api_up()
+                alt responde
+                    P-->>W: true → break
                 end
             end
-        else goals.exe no existe
-            L->>L: no arranca nada (sin aviso)
-            Note over L: sigue igual al bloque de espera omitido
+            alt no respondió en 15 s
+                W-->>L: false
+                L-->>U: stderr "el servidor no respondió en http://127.0.0.1:8787/api/health tras 15 s" + exit 1
+            end
         end
     end
-    opt servidor no respondió tras 40 vueltas
-        L->>L: break del bucle sin error → continúa
+    opt GOALS_LAUNCHER_DRY definida (no vacía y != "0")
+        L-->>U: stdout "Goals launcher (dry): …" + exit 0 (no lanza procesos)
     end
-    L->>F: find_browser()
-    F-->>L: ruta del Edge/Chrome encontrado o "msedge.exe"
+    L->>A: spawn_detached(GoalsApp.exe, [], dir)
+    alt spawn/detach falla
+        L-->>U: stderr "no se pudo iniciar GoalsApp.exe" + exit 1
+    else ok
+        A-->>U: ventana nativa 1440×988 (PoraUI) leyendo data/goals.json
+    end
 ```
 
-- `spawn_detached` usa `spawn_io` con `stdin/stdout/stderr` en `.Null`, `timeout_ns: 0`, `detached: true` y luego `detach` (`desktop/goals_launcher.blood:35-43`); el resultado (PID o `0`) se descarta con `let _ =` en la línea 73.
-- Si `goals.exe` no existe o no responde tras la espera, el lanzador no informa nada: sigue al navegador (`desktop/goals_launcher.blood:70-82`).
-- La espera máxima es de 40 comprobaciones con `sleep(250 ms)` entre cada una, es decir, menos de 10 s (`desktop/goals_launcher.blood:75-80`).
+- `spawn_detached` usa `spawn_io` con `stdin/stdout/stderr` en `.Null`, `timeout_ns: 0`, `detached: true` y luego `detach`; devuelve el PID o `0` si falla (`desktop/goals_launcher.blood:spawn_detached`).
+- `api_up` exige el puerto 8787 abierto y `curl.exe -fsS --max-time 2` contra `/api/health`; si `curl.exe` no se puede ejecutar, cae a sólo TCP (`desktop/goals_launcher.blood:port_open`, `api_up`).
+- La espera máxima es de 60 comprobaciones con `sleep(250 ms)` entre cada una (≈15 s) (`desktop/goals_launcher.blood:wait_api_up`).
+- La app nativa no habla con la API: lee y escribe `data/goals.json` directo (`app/main.blood:load_data`, `save_data`).
 
-## Apertura de la ventana app y modo dry-run
+## Modo dry-run
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant L as GoalsDesktop.exe (main)
-    participant B as msedge.exe / chrome.exe
-    participant S as Servidor Goals (127.0.0.1:8787)
-    participant W as Frontend web/
+    participant S as API (127.0.0.1:8787)
+    participant A as GoalsApp.exe
 
-    L->>L: args = [--app=http://127.0.0.1:8787/, --window-size=1280,860, --window-position=120,60, --user-data-dir=<dir>/data/app-profile, --no-first-run, --no-default-browser-check, --disable-features=Translate]
-    alt GOALS_LAUNCHER_DRY definido
-        L->>L: eprintln("Goals launcher (dry): servidor en …; abriría <browser>")
-        L-->>L: return 0 (no abre navegador)
-    else sin dry-run
-        L->>B: spawn_detached(browser, args, dir)
-        alt spawn/detach ok
-            B-->>L: PID (descartado)
-        else falla spawn o detach
-            B-->>L: 0 (descartado)
-        end
-        B->>S: GET http://127.0.0.1:8787/
-        S-->>B: web/index.html (+ assets con Cache-Control no-cache)
-        B->>S: luego /api/state, /api/system (x-goals-pin si hay PIN)
-        alt servidor no responde o no está
-            S-->>B: error de conexión
-            B->>W: pantalla "No se pudo conectar" (web/assets/js/app.js:612)
-        end
+    L->>S: api_up()
+    alt API ya responde
+        L-->>L: stdout "la API ya responde en ...; se omite goals.exe"
+    else no responde
+        L-->>L: stdout "la API no responde en ...; iniciaría <dir>/goals.exe y esperaría hasta 15 s a que responda"
     end
+    L-->>L: stdout "abriría <dir>/GoalsApp.exe"
+    L-->>L: return 0 (no lanza ningún proceso)
 ```
 
-- El mensaje del dry-run va a `stderr` y el proceso termina con `0` antes de lanzar el navegador (`desktop/goals_launcher.blood:92-95`); el servidor sí pudo haberse arrancado antes (ver [README](README.md#findings)).
-- El perfil `--user-data-dir=${dir}/data/app-profile` guarda `localStorage` (PIN incluido) y el service worker de la app; ver [auth.md](../../security/auth.md) y [api/http-api.md](../../api/http-api.md).
-- Si el servidor está caído, el navegador abre igual la ventana y la SPA muestra el cartel de "No se pudo conectar" con botón Reintentar (`web/assets/js/app.js:612`).
-
-## Arranque manual de desarrollo (scripts/start.ps1)
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as Desarrollador
-    participant PSS as scripts/start.ps1
-    participant OS as Windows
-    participant S as goals.exe
-    participant H as GET /api/health
-
-    U->>PSS: powershell -File scripts\\start.ps1
-    alt falta goals.exe
-        PSS->>U: throw "No existe <root>\\goals.exe. Compilá con: blood build pumpum.main -o .\\goals.exe"
-    else existe
-        PSS->>OS: Get-Process goals
-        alt ya corre
-            PSS->>U: "Goals ya está corriendo (PID …)" y exit 0
-        else no corre
-            PSS->>PSS: GOALS_HOME=<root>; GOALS_EXE=<root>\\goals.exe
-            PSS->>S: Start-Process oculto con redirect a data/goals.err.log y goals.out.log
-            PSS->>PSS: Start-Sleep 900 ms
-            PSS->>H: Invoke-RestMethod http://127.0.0.1:8787/api/health (TimeoutSec 4)
-            alt responde
-                H-->>PSS: {ok:true}
-                PSS->>U: "Goals iniciado (PID …) en http://127.0.0.1:8787"
-            else no responde
-                H-->>PSS: excepción
-                PSS->>U: "No respondió el health check: …" + últimas 5 líneas de data/goals.log
-            end
-        end
-    end
-```
-
-- `scripts/start.ps1` y `scripts/stop.ps1` son para desarrollo; el lanzador de escritorio no los invoca (`desktop/goals_launcher.blood` solo llama a `goals.exe` y al navegador).
-- `scripts/start.ps1` apunta al log `data/goals.log` para el resumen de error (`scripts/start.ps1:13,22`), mientras que el redirect real escribe en `data/goals.err.log` y `data/goals.out.log` (`scripts/start.ps1:15`); ver [operations/errors.md](../../operations/errors.md).
+- El plan sale por **stdout** y el proceso termina con `0` sin lanzar procesos (`desktop/goals_launcher.blood:is_dry`, `out_line`).
+- Ejemplo: `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe` (`README.md`).
 
 ## Open questions
 
-- ¿Debe el lanzador avisar de alguna forma cuando no encuentra `goals.exe` o el puerto no responde?: `TBD (owner: TBD)`.
-- ¿Debe el dry-run ejecutarse antes de arrancar el servidor?: `TBD (owner: TBD)`.
-- ¿Debe `scripts/start.ps1` leer `data/goals.err.log` en vez de `data/goals.log` para el resumen de error?: `TBD (owner: TBD)`.
+- ¿Debe el dry-run ejecutarse antes de los chequeos de archivos y de la API?: `TBD (owner: TBD)`.
+- ¿Debe el lanzador registrar el motivo del arranque en un log además de stderr?: `TBD (owner: TBD)`.
