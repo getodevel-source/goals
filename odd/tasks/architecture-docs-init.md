@@ -15,7 +15,7 @@ Inicializar la documentación de arquitectura de Goals en `docs/` con la skill `
 
 ## Tasks
 
-- T1 | S1,S3,S4 | writer | done — `docs/architecture/c4-context.md`, `c4-containers.md`, `deployment.md`, `nfr.md` (55 docs total, verificados en 74c49c4)
+- T1 | S1,S3,S4 | writer | done (commit `7e5a5ef`) — `docs/architecture/c4-context.md`, `c4-containers.md`, `deployment.md`, `nfr.md` (55 docs total, verificados en 74c49c4)
 - T2 | S3,S4 | writer | done — `docs/security/auth.md`, `data-classification.md`, `threat-model.md`
 - T3 | S3,S4 | writer | done — `docs/operations/local-setup.md`, `deploy-and-rollback.md`, `config.md`, `errors.md`
 - T4 | S2,S3,S4 | writer | done — `docs/api/http-api.md`
@@ -30,4 +30,5 @@ Inicializar la documentación de arquitectura de Goals en `docs/` con la skill `
 - L1: `init` (skill architecture-docs, `C:\PROYECTOS\pumpum`).
 - L2: Respuestas al plan: "crear todos los documentos y borrar los que contradigan lo que fuese . de ahora en mas en español respondeme , guardar eso globalmente"; 12 carpetas de features; agregar `docs/api/http-api.md`; `owner: TBD`.
 - L3: Preferencia global guardada (Engram `preference/reply-language-spanish`): responder siempre en español.
+- L5: Docs commiteados en `7e5a5ef` (55 documentos + este archivo). T9 sigue bloqueado por los cambios sin commitear de `blood-native-app`.
 - L4: T1–T8 completados (55 docs en `docs/`, verificados contra HEAD 74c49c4). docs-check: sin findings de estructura/links/Mermaid. T9 bloqueado por cambios sin commitear de la feature concurrente `blood-native-app` (`domain.blood`, `app/main.blood`, `app/app_tests.blood`); las citas de nuestros docs siguen siendo válidas para 74c49c4.
