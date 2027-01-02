@@ -57,7 +57,7 @@ flowchart TB
 ## Depends on / used by
 
 - Campos persistidos y sus defaults: [Datos](data.md) y [../../operations/config.md](../../operations/config.md).
-- Variables de entorno que afectan la pantalla (`GOALS_PUBLIC_URL`, `GOALS_EXE`, `GOALS_HOME`): [../../operations/config.md](../../operations/config.md).
+- Variables de entorno que afectan la pantalla (`GOALS_PUBLIC_URL`, `GOALS_EXE`, `GOALS_HOME`, `GOALS_BIND`): [../../operations/config.md](../../operations/config.md).
 - El PIN es un gate de la API: ver [../../security/auth.md](../../security/auth.md).
 
 ## Findings

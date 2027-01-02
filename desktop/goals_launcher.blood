@@ -43,19 +43,36 @@ priv fn api_up() -> bool needs { std.sys.Process, std.sys.Net } {
     }
 }
 
-// Espera hasta 15 s (60 vueltas de 250 ms) a que la API arrancada responda el health check.
+// Espera acotada (hasta ~12 s + verificación): primero el puerto TCP y después /api/health.
 priv fn wait_api_up() -> bool needs { std.sys.Process, std.sys.Net, std.sys.Clock } {
+    let port_ok = false
     loop (i: u64 = 0) {
-        if i >= 60u64 { break false }
-        if api_up() { break true }
-        std.sys.Clock.sleep(std.time.millis(250))
+        if i >= 120u64 { break }
+        if port_open() {
+            port_ok = true
+            break
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
         continue(i + 1)
     }
+    if !port_ok { return false }
+    let up = false
+    loop (j: u64 = 0) {
+        if j >= 5u64 { break }
+        if api_up() {
+            up = true
+            break
+        }
+        std.sys.Clock.sleep(std.time.millis(150))
+        continue(j + 1)
+    }
+    up
 }
 
-// Carpeta de instalación: GOALS_HOME o la carpeta del propio lanzador.
+// Carpeta de instalación: GOALS_INSTALL_DIR o la carpeta del propio lanzador.
+// GOALS_HOME es sólo el home de datos (lo leen la app y la API), no la instalación.
 priv fn app_dir() -> str needs { std.sys.Env, std.sys.Process } {
-    match std.sys.Env.var("GOALS_HOME") {
+    match std.sys.Env.var("GOALS_INSTALL_DIR") {
         .Some(h) => h,
         .None => match (try std.sys.Process.self_path()) {
             .Ok(p) => match std.path.parent_view_in(std.path.host_flavor(), p) {

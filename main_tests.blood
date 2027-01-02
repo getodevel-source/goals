@@ -297,3 +297,52 @@ test "editar eventos, movimientos y tareas; historiales y racha máxima" {
     let copy = d.clone()
     assert copy.goals.len() == d.goals.len()
 }
+
+test "helpers de seguridad y validacion: version, hora, fecha, PowerShell y sanitize" {
+    assert pumpum.domain.valid_version("0.6.0")
+    assert pumpum.domain.valid_version("1.10.2")
+    assert !pumpum.domain.valid_version("v0.6.0")
+    assert !pumpum.domain.valid_version("0.6")
+    assert !pumpum.domain.valid_version("0.6.0-beta")
+    assert pumpum.domain.hhmm_minutes("09:30") == 570
+    assert pumpum.domain.hhmm_minutes("23:59") == 1439
+    assert pumpum.domain.hhmm_minutes("zz:zz") == -1
+    assert pumpum.domain.hhmm_minutes("24:00") == -1
+    assert pumpum.domain.hhmm_minutes("9:30") == -1
+    assert pumpum.domain.valid_iso_date("2027-01-02")
+    assert !pumpum.domain.valid_iso_date("2027-02-30")
+    assert !pumpum.domain.valid_iso_date("2027-1-2")
+    let q = pumpum.domain.ps_single_quote("O\u{2019}Connor\u{2019}s \u{201C}quote\u{201D}\nline")
+    assert !q.contains("\u{2019}")
+    assert !q.contains("\u{201C}")
+    assert !q.contains("\n")
+    assert q.contains("O''Connor''s")
+    let bad = pumpum.domain.empty_data()
+    bad.next_id = 0u64
+    bad.transactions.push(pumpum.domain.Transaction { id: 42, date: "2027-01-01", title: "X", category: "Otros", flow: "weird", amount: 100 })
+    bad.habit_logs.push(pumpum.domain.HabitLog { habit_id: 999, date: "2027-01-01", done: true })
+    pumpum.domain.sanitize_appdata(mut bad)
+    assert bad.next_id == 43u64
+    assert bad.transactions[0].flow == "expense"
+    assert bad.habit_logs.len() == 0u64
+    provide { std.sys.Clock.Fixed } {
+        let d = pumpum.domain.empty_data()
+        pumpum.domain.habit_toggle(mut d, pumpum.domain.HabitToggle { habit_id: 999, date: "2027-01-02" })
+        assert d.habit_logs.len() == 0u64
+    }
+}
+
+test "demo data y racha historica" {
+    let demo = pumpum.domain.demo_data("2027-01-02")
+    assert demo.settings.name == "Sof\u{00ED}a"
+    let today_tasks = pumpum.domain.focus_for_day(demo, "2027-01-02")
+    assert today_tasks.len() == 3u64
+    assert pumpum.domain.habit_best_streak(demo, "2027-01-02") >= 3u64
+    assert pumpum.domain.month_income(demo, "2026-11") == 800000
+    let d = pumpum.domain.empty_data()
+    d.habits.push(pumpum.domain.Habit { id: 1, title: "Leer", category: "Mente", color: "gold" })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2027-01-01", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2027-01-02", done: true })
+    d.habit_logs.push(pumpum.domain.HabitLog { habit_id: 1, date: "2027-01-03", done: true })
+    assert pumpum.domain.habit_best_for(d, 1) == 3u64
+}

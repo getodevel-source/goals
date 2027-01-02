@@ -71,7 +71,7 @@ flowchart TB
 - Usa el servidor `goals.exe` (`pumpum.main`, ver [api/http-api.md](../../api/http-api.md) y [architecture/c4-containers.md](../../architecture/c4-containers.md)) y la app nativa `GoalsApp.exe` (`pumpum.app.main`, ver [architecture/c4-containers.md](../../architecture/c4-containers.md)).
 - Variables de entorno que lo afectan (`GOALS_HOME`, `GOALS_LAUNCHER_DRY`): [operations/config.md](../../operations/config.md).
 - Empaquetado y publicación: [architecture/deployment.md](../../architecture/deployment.md) y [operations/deploy-and-rollback.md](../../operations/deploy-and-rollback.md).
-- El puerto y la URL están duplicados en el binario (`SERVER_PORT`, `HEALTH_URL`) respecto de `PORT`/`PUBLIC_URL` de `main.blood`; no se leen de la configuración del servidor.
+- El puerto y la URL están duplicados en el binario (`SERVER_PORT`, `HEALTH_URL`) respecto de `PORT` de `main.blood`; la URL pública de la app se configura con `GOALS_PUBLIC_URL`.
 
 ## Findings
 

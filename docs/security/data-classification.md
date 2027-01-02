@@ -41,23 +41,23 @@ Clases usadas (definición del template): **public** · **internal** · **person
 
 ## Dónde vive y quién lo alcanza
 
-- **Disco local**: `data/goals.json` está bajo `<GOALS_HOME>/data/` o la carpeta del ejecutable (`domain.blood:data_home`, `data_file`). `data/` está ignorado por git (`.gitignore`, `/data/`), así que los datos del usuario no se versionan. La API escribe con `std.sys.Fs.write_atomic` (`main.blood:persist_encoded`) y arranca con `empty_data()` si el archivo falta o es JSON inválido (en ese caso lo renombra a `data/goals.old.json`; `main.blood:load_data`). La app nativa lee el mismo archivo al abrir (`app/main.blood:load_data`) con el mismo criterio (vacío si falta o no decodifica, renombrando el inválido a `data/goals.old.json`) y lo reescribe con `write_atomic` (`app/main.blood:save_data`).
-- **Red**: el servidor escucha en `http.ANY_ADDR` (todas las IPv4) en el puerto `8787` (`main.blood:main`), en HTTP sin TLS. Por `127.0.0.1` lo alcanza la misma máquina; por la IP de red, cualquier equipo que pueda conectarse al puerto. El acceso remoto documentado es Tailscale (`tailscale serve --bg --https=8444 http://127.0.0.1:8787`, `README.md` y `AGENTS.md`), que aporta HTTPS y la membresía de la tailnet; el servidor no lo verifica por sí mismo.
+- **Disco local**: `data/goals.json` está bajo `<GOALS_HOME>/data/` o la carpeta del ejecutable (`domain.blood:data_home`, `data_file`). `data/` está ignorado por git (`.gitignore`, `/data/`), así que los datos del usuario no se versionan. La API recarga el archivo en cada request/tick y escribe con `std.sys.Fs.write_atomic` bajo mutex (`main.blood:apply_state`, `persist_encoded`); si el JSON es inválido lo mueve a un backup con nombre libre (`data/goals.old.json`, `goals.old.1.json`…) y arranca con `empty_data()`. La app nativa lee el mismo archivo al abrir (`app/main.blood:load_data`) con el mismo criterio y lo reescribe con `write_atomic` (`app/main.blood:save_data`).
+- **Red**: el servidor escucha en loopback (`127.0.0.1:8787`) por defecto, en HTTP sin TLS; con `GOALS_BIND=any` escucha en todas las IPv4 (`main.blood:main`). En loopback sólo lo alcanza la misma máquina; con `GOALS_BIND=any`, cualquier equipo que pueda conectarse al puerto. El acceso remoto documentado es Tailscale (`tailscale serve --bg --https=8444 http://127.0.0.1:8787`, `README.md` y `AGENTS.md`), que aporta HTTPS y la membresía de la tailnet; el servidor no lo verifica por sí mismo.
 - **App nativa**: `GoalsApp.exe` muestra los datos en pantalla y los edita en `data/goals.json`; no usa la API ni guarda estado en otro lado.
 - **Backups**: la app exporta el `AppData` completo a `<home>/data/goals.export.json` (`domain.blood:export_backup`) y lo reimporta con `import_backup`; por HTTP, `GET /api/export` devuelve el `AppData` completo como JSON descargable y `POST /api/import` reemplaza el estado completo por el JSON recibido. Ambos pasan por el gate de PIN cuando está activo.
 
 ## Riesgos observados en el código
 
 - **Sin cifrado en reposo**: ni `goals.json` ni el respaldo exportado cifran nada; la protección es la del sistema de archivos y la sesión de Windows.
-- **PIN en claro**: el PIN se serializa en `GET /api/state` y `GET /api/export`, y la app lo muestra en el campo de PIN de Configuración.
+- **PIN en claro**: el PIN se guarda sin hash en `data/goals.json`, pero se omite en `GET /api/state` y `GET /api/export` (`main.blood:handle`); la app lo muestra en el campo de PIN de Configuración.
 - **Respaldo completo**: el archivo exportado contiene salud, finanzas, diario y PIN sin cifrar.
 - **Canal HTTP**: en la red local el JSON completo (incluido el header `x-goals-pin`) viaja en claro si no se usa Tailscale u otro túnel.
-- **Dos escritores sobre el mismo archivo**: `goals.exe` (`main.blood:saved_response`) y `GoalsApp.exe` (`app/main.blood:save_data`) escriben `data/goals.json` completo sin coordinarse entre sí; el último que escribe pisa el estado del otro.
+- **Dos escritores sobre el mismo archivo**: la API recarga antes de leer/mutar y persiste bajo mutex, así que ya no sirve ni pisa cambios de la app con una copia vieja. Si la app y la API mutan en el mismo instante, la app no relee el archivo y el último guardado gana; usar la API para integraciones y la app como UI principal.
 
 ## Open questions
 
 - ¿Qué retención se espera para `goals.json`, `goals.old.json`, `goals.export.json` y `data/updates/`? (owner: TBD)
 - ¿Debe cifrarse en reposo el archivo de datos o al menos el PIN? (owner: TBD)
-- ¿Debe excluirse `settings.pin` de `/api/state` y de los respaldos exportados? (owner: TBD)
+- Decidido en 0.6.0: `settings.pin` se excluye de `/api/state` y `/api/export`.
 - ¿Qué política aplica a los respaldos exportados por el usuario (almacenamiento, borrado)? (owner: TBD)
-- ¿El acceso por `http.ANY_ADDR` en LAN está previsto o debe restringirse a loopback? (owner: TBD)
+- Decidido en 0.6.0: loopback por defecto; `GOALS_BIND=any` habilita LAN/Tailscale directo.

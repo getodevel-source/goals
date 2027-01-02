@@ -41,7 +41,7 @@ sequenceDiagram
 
 Notas del flujo, tomadas del código:
 
-- La comprobación es una comparación de strings en el handler: `req.header("x-goals-pin") ?? ""` contra `d.settings.pin`; si no coinciden responde `401` con cuerpo `{"error":"pin"}` (`main.blood:handle`). No hay hash, sal, rate limit ni bloqueo de intentos en el código.
+- La comprobación es una comparación en tiempo constante (`main.blood:ct_equal`) del header `x-goals-pin` contra `d.settings.pin`; si no coincide responde `401` con cuerpo `{"error":"pin"}` (`main.blood:handle`). El PIN se guarda sin hash y no hay rate limit ni bloqueo de intentos en el código.
 - La única ruta API exenta es `/api/health` (`ROUTE_HEALTH`), porque el `if route != ROUTE_HEALTH` la saltea. `/api/health` responde `{ "ok": true }`.
 - El gate aplica a **todas** las demás rutas `/api/*` registradas en `App.Goals.routes`: estado, mutaciones, `/api/system`, `/api/export`, `/api/import`, `/api/system/autostart`, `/api/notifications/*` y `/api/update/*`.
 - El PIN es un gate de la **API**: la app nativa abre `data/goals.json` directamente (`app/main.blood:load_data`) sin pedir PIN; el campo de PIN de Configuración existe para el acceso desde otro dispositivo (Tailscale).
@@ -66,9 +66,9 @@ Dónde se aplica cada control: `main.blood:App.Goals.handle` (gate PIN) y `main.
 
 ## Secretos y credenciales
 
-- **PIN**: se guarda en claro en `data/goals.json` (`settings.pin`). El servidor lo expone en `GET /api/state` y `GET /api/export` porque serializa el `AppData` completo, y la app lo carga en el campo de PIN de Configuración cuando el switch está activo.
+- **PIN**: se guarda en claro en `data/goals.json` (`settings.pin`). El servidor lo omite en `GET /api/state` y `GET /api/export` (copia el AppData con `pin` vacío), y la app lo carga en el campo de PIN de Configuración cuando el switch está activo.
 - **No hay otros secretos en el repositorio**: el actualizador consulta el repo público `getodevel-source/goals` sin credenciales (`domain.blood:UPDATE_REPO`, `gh_latest_tag`, `check_update`) y las releases se publican con `gh` fuera del código (`README.md`).
-- **Canal de transporte**: el servidor escucha en `http.ANY_ADDR` (todas las interfaces IPv4) sobre el puerto `8787` (`main.blood:main`). El acceso remoto se documenta como HTTPS vía `tailscale serve --bg --https=8444 http://127.0.0.1:8787` (`README.md`, `AGENTS.md`), pero esa terminación TLS la hace Tailscale, no `main.blood`: el código no configura TLS. La URL pública está fija en `const PUBLIC_URL` (`main.blood:10`) y se devuelve en `/api/system` (`main.blood:system_info`, `SystemInfo.public_url`); la app la muestra con `pumpum.domain.public_url()`.
+- **Canal de transporte**: el servidor escucha en loopback (`127.0.0.1:8787`) por defecto; `GOALS_BIND=any` lo expone en todas las interfaces IPv4 (`main.blood:main`). El acceso remoto se documenta como HTTPS vía `tailscale serve --bg --https=8444 http://127.0.0.1:8787` (`README.md`, `AGENTS.md`), pero esa terminación TLS la hace Tailscale, no `main.blood`: el código no configura TLS. La URL pública se configura con `GOALS_PUBLIC_URL` (`domain.blood:public_url`), se devuelve en `/api/system` (`main.blood:system_info`, `SystemInfo.public_url`) y la app la muestra con `pumpum.domain.public_url()`.
 - **Lanzador**: `desktop/goals_launcher.blood` arranca `goals.exe` si `/api/health` no responde, sin credenciales, y luego abre `GoalsApp.exe`.
 
 ## Lo que queda sin autenticar

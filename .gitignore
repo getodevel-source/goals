@@ -6,8 +6,15 @@
 *.exp
 *.o
 *.obj
+*.log
+*.tmp
 /pumpum
 /data/
 /dist/
 /release.exe
 /.refs/
+/.codegraph/
+/.atl/
+/.vscode/
+/.idea/
+/odd/

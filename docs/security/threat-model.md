@@ -13,7 +13,7 @@ status: current
 
 # Modelo de amenazas
 
-Fronteras de confianza derivadas de los contenedores de Goals: clientes de la API (curl local, tailnet) → servidor HTTP (`main.blood`), servidor → sistema de archivos local (`data/`), servidor → procesos externos (`powershell.exe`, `tar.exe`, `curl.exe`), servidor → red/GitHub, app nativa (`app/main.blood`) → sistema de archivos, y lanzador (`desktop/goals_launcher.blood`) → app nativa. El servidor escucha en `http.ANY_ADDR:8787` sin TLS (`main.blood:main`) y el acceso remoto documentado es `tailscale serve` (HTTPS en el borde de Tailscale, `README.md`).
+Fronteras de confianza derivadas de los contenedores de Goals: clientes de la API (curl local, tailnet) → servidor HTTP (`main.blood`), servidor → sistema de archivos local (`data/`), servidor → procesos externos (`powershell.exe`, `tar.exe`, `curl.exe`), servidor → red/GitHub, app nativa (`app/main.blood`) → sistema de archivos, y lanzador (`desktop/goals_launcher.blood`) → app nativa. El servidor escucha en loopback:8787 por defecto (`GOALS_BIND=any` lo expone) sin TLS (`main.blood:main`) y el acceso remoto documentado es `tailscale serve` (HTTPS en el borde de Tailscale, `README.md`).
 
 ```mermaid
 flowchart LR
@@ -69,5 +69,5 @@ S = Spoofing · T = Tampering · R = Repudiation · I = Information disclosure �
 - ¿Se requiere endurecer el servidor local contra procesos locales no confiables (validar `Origin`/`Host`)? (owner: TBD)
 - ¿Se espera cifrado en reposo o al menos hash del PIN? (owner: TBD)
 - ¿Debe el actualizador verificar una firma además del SHA-256? (owner: TBD)
-- ¿Debe limitarse el acceso por `http.ANY_ADDR` a loopback + Tailscale? (owner: TBD)
+- Decidido en 0.6.0: el default es loopback; `GOALS_BIND=any` queda como opt-in explícito.
 - ¿La app nativa debe exigir el PIN o bloquearse si `goals.exe` está corriendo? (owner: TBD)

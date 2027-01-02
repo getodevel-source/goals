@@ -25,8 +25,8 @@ blood build pumpum.launcher.main -o .\GoalsDesktop.exe
 blood build pumpum.release.main -o .\release.exe
 ```
 
-- API local: <http://127.0.0.1:8787> (`main.blood:PORT`). Por Tailscale: <https://geto-1.taile47ce8.ts.net:8444> (`main.blood:PUBLIC_URL`).
-- Datos: `data/goals.json` (`domain.blood:data_file`); logs de la API en `data/goals.err.log`.
+- API local: <http://127.0.0.1:8787> (`main.blood:PORT`), en loopback por defecto (`GOALS_BIND=any` para exponer en la red). La URL pública configurable es `GOALS_PUBLIC_URL` (`domain.blood:public_url`).
+- Datos: `data/goals.json` (`domain.blood:data_file`); la API recarga el archivo en cada request/tick y los errores van a stderr.
 - App nativa: `app/main.blood` (entry `pumpum.app.main`; dependencias `ui`, `ui.app` y `poraui.*` en `package.blood`); CRUD completo, validaciones, toasts/undo/confirmación, Fraunces TTF en `assets/fonts/`; renders claro/oscuro en `app/screenshots/`.
 - Lanzador en seco (imprime el plan sin lanzar procesos): `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe`.
 - Publicar una release: [Deploy y rollback](operations/deploy-and-rollback.md), con `release.exe` (`tools/release.blood`).
@@ -75,4 +75,4 @@ Todavía no hay ADRs en `docs/adr/`.
 
 ## Mantener esta documentación al día
 
-Cada documento declara en su front matter el código que describe (`sources`) y el commit en que se verificó (`verified`); este índice no lleva front matter. Corré `/skill:architecture-docs check` para ver qué quedó desactualizado o roto, y `/skill:architecture-docs update` para ponerlo al día. `docs/api/http-api.md` es referencia mantenida a mano y se actualiza en el mismo cambio que `main.blood`.
+Cada documento declara en su front matter el código que describe (`sources`) y el commit en que se verificó (`verified`); este índice no lleva front matter. `docs/api/http-api.md` es referencia mantenida a mano y se actualiza en el mismo cambio que `main.blood`.

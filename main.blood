@@ -7,8 +7,8 @@ namespace pumpum
 // (namespace pumpum.domain), compartidos con la app nativa (pumpum.app).
 
 const PORT: u16 = 8787
-const PUBLIC_URL: str = "https://geto-1.taile47ce8.ts.net:8444"
-// La versión y el actualizador viven en pumpum.domain (domain.blood), compartidos con la app.
+const MAX_BODY_BYTES: u64 = 2_097_152
+// La versión, la URL pública y el actualizador viven en pumpum.domain (domain.blood).
 
 // ---------------- routes ----------------
 const ROUTE_HEALTH: u32 = 1
@@ -81,26 +81,26 @@ priv fn load_data() -> pumpum.domain.AppData needs { std.sys.Fs, std.sys.Env, st
     let path = pumpum.domain.data_file()
     let exists = std.sys.Fs.exists(path) ?? false
     if !exists { return pumpum.domain.empty_data() }
-    let text = try { std.sys.Fs.read_text(path)? } catch {
+    let read_opt: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
         std.sys.IoError { .. } => {
             let _ = std.sys.Stdio.eprintln("Goals: no se pudo leer data/goals.json; se usa el estado inicial")
-            ""
+            .None
         },
         std.Malformed { .. } => {
             let _ = std.sys.Stdio.eprintln("Goals: data/goals.json no es UTF-8 válido; se usa el estado inicial")
-            ""
+            .None
         },
+    }
+    let text = match read_opt {
+        .Some(t) => t,
+        .None => "",
     }
     match (try std.json.decode<pumpum.domain.AppData>(text)) {
         .Ok(d) => d,
         .Err(_) => {
-            let backup = "${pumpum.domain.data_home()}/data/goals.old.json"
-            let moved = match (try std.sys.Fs.rename(path, backup)) {
-                .Ok(_) => true,
-                .Err(_) => false,
-            }
-            let _ = std.sys.Stdio.eprintln(if moved {
-                "Goals: data/goals.json tenía un formato viejo o inválido; se guardó como data/goals.old.json y se arranca con el estado inicial"
+            let backup = pumpum.domain.move_corrupt_data(path)
+            let _ = std.sys.Stdio.eprintln(if backup.len() > 0u64 {
+                "Goals: data/goals.json tenía un formato viejo o inválido; se guardó como ${backup} y se arranca con el estado inicial"
             } else {
                 "Goals: data/goals.json tenía un formato viejo o inválido; se arranca con el estado inicial"
             })
@@ -133,6 +133,9 @@ priv fn bad_json() -> http.Response {
 }
 
 priv fn decode_body<T: std.Json>(req: http.Request) -> Result<T, str> {
+    if req.body_bytes().len() > MAX_BODY_BYTES {
+        return .Err("body demasiado grande")
+    }
     match (try std.json.decode_bytes<T>(req.body_bytes())) {
         .Ok(v) => .Ok(v),
         .Err(_) => .Err("json inválido"),
@@ -147,18 +150,66 @@ priv fn decode_body<T: std.Json>(req: http.Request) -> Result<T, str> {
 // Lo resuelve pumpum.domain.autostart_apply (única implementación, compartida con la app).
 
 // ---------------- state helpers ----------------
+/// Recarga el estado desde disco antes de atender una request: la app nativa escribe
+/// data/goals.json directo y la API nunca debe servir ni persistir una copia vieja.
+priv fn reload_state(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    std.sync.Shared.with_mutex(state, { mut d => { d = load_data() } })
+}
+
 priv fn saved_response(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    let json = std.sync.Shared.with_mutex(state, { d => std.json.encode(d) })
-    if persist_encoded(json.clone()) {
+    let (ok, json) = std.sync.Shared.with_mutex(state, { d => {
+        let j = std.json.encode(d)
+        let saved = persist_encoded(j)
+        (saved, j)
+    } })
+    if ok {
         http.Response.text(200, json).with_content_type("application/json")
     } else {
         err_json(500, "no se pudo guardar")
     }
 }
 
+/// Aplica una mutación atómica: bajo el mutex recarga desde disco, muta, persiste y
+/// devuelve el AppData completo. Así la API y la app nunca se pisan con copias viejas.
+priv fn apply_state(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>, body: (mut pumpum.domain.AppData) -> ()) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let (ok, json) = std.sync.Shared.with_mutex(state, { mut d => {
+        d = load_data()
+        body(mut d)
+        let j = std.json.encode(d)
+        let saved = persist_encoded(j)
+        (saved, j)
+    } })
+    if ok {
+        http.Response.text(200, json).with_content_type("application/json")
+    } else {
+        err_json(500, "no se pudo guardar")
+    }
+}
+
+/// Comparación de strings en tiempo constante (para el PIN).
+priv fn ct_equal(a: str, b: str) -> bool {
+    let diff: u64 = if a.len() == b.len() { 0u64 } else { 1u64 }
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        diff |= (a.byte(i) ^ b.byte(i)).to_u64()
+    }
+    diff == 0u64
+}
+
+/// PIN válido: 4 a 32 dígitos numéricos.
+priv fn valid_pin(pin: str) -> bool {
+    let t = pin.trim()
+    if t.len() < 4u64 || t.len() > 32u64 { return false }
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
 priv fn system_info(state: view std.sync.Shared<std.sync.Mutex<pumpum.domain.AppData>>) -> SystemInfo needs { std.sys.Env, std.sys.Process } {
     let (autostart, pin_required) = std.sync.Shared.with_mutex(state, { d => (d.settings.autostart, d.settings.pin_enabled && d.settings.pin.len() > 0) })
-    SystemInfo { autostart, version: pumpum.domain.APP_VERSION.clone(), data_path: pumpum.domain.data_file(), port: PORT, public_url: PUBLIC_URL, pin_required }
+    SystemInfo { autostart, version: pumpum.domain.APP_VERSION.clone(), data_path: pumpum.domain.data_file(), port: PORT, public_url: pumpum.domain.public_url(), pin_required }
 }
 
 /// Respuesta para cualquier ruta que no sea de la API: el servidor ya no sirve archivos
@@ -187,14 +238,18 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     fn tick() -> () {
         let (today, hm) = pumpum.domain.local_today_hm()
         if today.len() < 10 || hm.len() < 5 { return }
-        let (fresh, json) = std.sync.Shared.with_mutex(state, { mut d => (pumpum.domain.check_due(mut d, today, hm), std.json.encode(d)) })
-        if fresh.len() > 0 {
-            let _ = persist_encoded(json)
-            let toasts = std.sync.Shared.with_mutex(state, { d => d.notify.system_toasts })
-            if toasts {
-                for n in fresh {
-                    let _ = pumpum.domain.show_windows_toast(n.title, n.body)
-                }
+        let (fresh, toasts) = std.sync.Shared.with_mutex(state, { mut d => {
+            d = load_data()
+            let f = pumpum.domain.check_due(mut d, today, hm)
+            if f.len() > 0 {
+                let j = std.json.encode(d)
+                let _ = persist_encoded(j)
+            }
+            (f, d.notify.system_toasts)
+        } })
+        if fresh.len() > 0 && toasts {
+            for n in fresh {
+                let _ = pumpum.domain.show_windows_toast(n.title, n.body)
             }
         }
     }
@@ -242,12 +297,13 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
         if route == http.NO_ROUTE || route == 0 {
             return not_found_response(req)
         }
+        reload_state(state)
         // optional PIN gate for every API route except health
         if route != ROUTE_HEALTH {
             let (needed, expected) = std.sync.Shared.with_mutex(state, { d => (d.settings.pin_enabled && d.settings.pin.len() > 0, d.settings.pin.clone()) })
             if needed {
                 let given = req.header("x-goals-pin") ?? ""
-                if given != expected {
+                if !ct_equal(given, expected) {
                     return err_json(401, "pin")
                 }
             }
@@ -255,113 +311,144 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
         match route {
             ROUTE_HEALTH => http.Response.json(200, OkBody { ok: true }),
             ROUTE_STATE => {
-                let json = std.sync.Shared.with_mutex(state, { d => std.json.encode(d) })
+                let json = std.sync.Shared.with_mutex(state, { d => {
+                    let copy = d.clone()
+                    copy.settings.pin = ""
+                    std.json.encode(copy)
+                } })
                 http.Response.text(200, json).with_content_type("application/json")
             },
             ROUTE_EXPORT => {
-                let json = std.sync.Shared.with_mutex(state, { d => std.json.encode(d) })
+                let json = std.sync.Shared.with_mutex(state, { d => {
+                    let copy = d.clone()
+                    copy.settings.pin = ""
+                    std.json.encode(copy)
+                } })
                 http.Response.text(200, json).with_content_type("application/json").with_header("content-disposition", "attachment; filename=\"goals-backup.json\"")
             },
             ROUTE_SYSTEM => http.Response.json(200, system_info(state)),
             ROUTE_SETTINGS => match (decode_body<pumpum.domain.Settings>(req)) {
                 .Ok(p) => {
-                    let _ = std.sync.Shared.with_mutex(state, { mut d => d.settings = pumpum.domain.Settings { name: p.name.clone(), word: p.word.clone(), year: p.year, accent: p.accent.clone(), autostart: p.autostart, pin_enabled: p.pin_enabled, pin: p.pin.clone(), language: p.language.clone() } })
-                    saved_response(state)
+                    if p.pin_enabled && !valid_pin(p.pin) {
+                        return err_json(400, "PIN inválido: usá 4 o más dígitos")
+                    }
+                    if p.year < 2000u64 || p.year > 9999u64 {
+                        return err_json(400, "año inválido (2000-9999)")
+                    }
+                    let accent = if p.accent.is_empty() { "summit" } else { p.accent.clone() }
+                    let lang = if p.language.is_empty() { "es-LA" } else { p.language.clone() }
+                    apply_state(state, { mut d => {
+                        if d.settings.autostart != p.autostart {
+                            let _ = pumpum.domain.autostart_apply(p.autostart)
+                        }
+                        d.settings = pumpum.domain.Settings { name: p.name.clone(), word: p.word.clone(), year: p.year, accent: accent.clone(), autostart: p.autostart, pin_enabled: p.pin_enabled, pin: p.pin.trim().clone(), language: lang.clone() }
+                    } })
                 }
                 .Err(m) => err_json(400, m),
             },
             ROUTE_GOALS_ADD => match (decode_body<pumpum.domain.GoalAdd>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.goal_add(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.goal_add(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_GOALS_UPDATE => match (decode_body<pumpum.domain.GoalUpdate>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.goal_update(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.goal_update(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_GOALS_DELETE => match (decode_body<pumpum.domain.IdPayload>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.goal_delete(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.goal_delete(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_GOAL_MILESTONE_ADD => match (decode_body<pumpum.domain.MilestoneAdd>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.milestone_add(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.milestone_add(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_GOAL_MILESTONE_TOGGLE => match (decode_body<pumpum.domain.MilestoneRef>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.milestone_toggle(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.milestone_toggle(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_GOAL_MILESTONE_DELETE => match (decode_body<pumpum.domain.MilestoneRef>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.milestone_delete(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.milestone_delete(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_HABITS_ADD => match (decode_body<pumpum.domain.HabitAdd>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.habit_add(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.habit_add(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_HABITS_TOGGLE => match (decode_body<pumpum.domain.HabitToggle>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.habit_toggle(mut d, p) }); saved_response(state) }
+                .Ok(p) => {
+                    let (today, _hm) = pumpum.domain.local_today_hm()
+                    if !pumpum.domain.valid_iso_date(p.date) || (today.len() == 10u64 && p.date > today) {
+                        err_json(400, "fecha inválida o futura")
+                    } else {
+                        apply_state(state, { mut d => pumpum.domain.habit_toggle(mut d, p) })
+                    }
+                }
                 .Err(m) => err_json(400, m),
             },
             ROUTE_HABITS_DELETE => match (decode_body<pumpum.domain.IdPayload>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.habit_delete(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.habit_delete(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_EVENTS_ADD => match (decode_body<pumpum.domain.EventAdd>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.event_add(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.event_add(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_EVENTS_DELETE => match (decode_body<pumpum.domain.IdPayload>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.event_delete(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.event_delete(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_MONEY_ADD => match (decode_body<pumpum.domain.TransactionAdd>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.transaction_add(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.transaction_add(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_MONEY_DELETE => match (decode_body<pumpum.domain.IdPayload>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.transaction_delete(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.transaction_delete(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_MONEY_GOAL => match (decode_body<pumpum.domain.SavingsPayload>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.savings_set(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.savings_set(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_HEALTH_SAVE => match (decode_body<pumpum.domain.HealthSave>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.health_save(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.health_save(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_RESET_SAVE => match (decode_body<pumpum.domain.ResetSave>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.reset_save(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.reset_save(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_VISION_ADD => match (decode_body<pumpum.domain.VisionAdd>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.vision_add(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.vision_add(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_VISION_DELETE => match (decode_body<pumpum.domain.IdPayload>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.vision_delete(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.vision_delete(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_FOCUS_ADD => match (decode_body<pumpum.domain.FocusAdd>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.focus_add(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.focus_add(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_FOCUS_TOGGLE => match (decode_body<pumpum.domain.FocusToggle>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.focus_toggle(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.focus_toggle(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_FOCUS_DELETE => match (decode_body<pumpum.domain.IdPayload>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.focus_delete(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.focus_delete(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_FOCUS_SET => match (decode_body<pumpum.domain.FocusSet>(req)) {
-                .Ok(p) => { std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.focus_set(mut d, p) }); saved_response(state) }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.focus_set(mut d, p) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_IMPORT => match (decode_body<pumpum.domain.AppData>(req)) {
                 .Ok(p) => {
-                    let _ = std.sync.Shared.with_mutex(state, { mut d => d = p.clone() })
-                    saved_response(state)
+                    let clean = p.clone()
+                    pumpum.domain.sanitize_appdata(mut clean)
+                    apply_state(state, { mut d => {
+                        let _ = pumpum.domain.backup_before_import(d)
+                        d = clean.clone()
+                    } })
                 }
                 .Err(m) => err_json(400, m),
             },
@@ -369,33 +456,28 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
                 .Ok(p) => {
                     let ok = pumpum.domain.autostart_apply(p.enabled)
                     if !ok { return err_json(500, "no se pudo cambiar el inicio automático") }
-                    let _ = std.sync.Shared.with_mutex(state, { mut d => d.settings.autostart = p.enabled })
-                    saved_response(state)
+                    apply_state(state, { mut d => { d.settings.autostart = p.enabled } })
                 }
                 .Err(m) => err_json(400, m),
             },
             ROUTE_NOTIFY_SETTINGS => match (decode_body<pumpum.domain.NotifySettings>(req)) {
                 .Ok(p) => {
-                    let time_ok = pumpum.domain.hhmm_minutes(p.daily_time) >= 0
-                    if !time_ok { return err_json(400, "hora diaria inválida, usá HH:MM") }
-                    if p.events_lead > 240 { return err_json(400, "la anticipación máxima es de 240 minutos") }
-                    let _ = std.sync.Shared.with_mutex(state, { mut d => d.notify = p.clone() })
-                    saved_response(state)
+                    if pumpum.domain.hhmm_minutes(p.daily_time) < 0 {
+                        return err_json(400, "hora diaria inválida, usá HH:MM")
+                    }
+                    if p.events_lead > 240 {
+                        return err_json(400, "la anticipación máxima es de 240 minutos")
+                    }
+                    apply_state(state, { mut d => { d.notify = p.clone() } })
                 }
                 .Err(m) => err_json(400, m),
             },
             ROUTE_NOTIF_READ => match (decode_body<NotificationRead>(req)) {
-                .Ok(p) => {
-                    let _ = std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.notification_read(mut d, p.id) })
-                    saved_response(state)
-                }
+                .Ok(p) => apply_state(state, { mut d => pumpum.domain.notification_read(mut d, p.id) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_NOTIF_CLEAR => match (decode_body<EmptyPayload>(req)) {
-                .Ok(_) => {
-                    let _ = std.sync.Shared.with_mutex(state, { mut d => pumpum.domain.notification_clear(mut d) })
-                    saved_response(state)
-                }
+                .Ok(_) => apply_state(state, { mut d => pumpum.domain.notification_clear(mut d) })
                 .Err(m) => err_json(400, m),
             },
             ROUTE_NOTIF_TEST => match (decode_body<EmptyPayload>(req)) {
@@ -404,11 +486,10 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
                     let at = if today.len() >= 10 { "${today} ${hm}" } else { "ahora" }
                     let title = "Notificación de prueba"
                     let body = "Las notificaciones de Goals están funcionando."
-                    let toast = std.sync.Shared.with_mutex(state, { mut d => {
+                    let toast = std.sync.Shared.with_mutex(state, { d => d.notify.system_toasts })
+                    let resp = apply_state(state, { mut d => {
                         let _ = pumpum.domain.push_notification(mut d, pumpum.domain.Notification { id: 0, kind: "test", title: title.clone(), body: body.clone(), at: at.clone(), route: "hoy", read: false })
-                        d.notify.system_toasts
                     } })
-                    let resp = saved_response(state)
                     if toast { let _ = pumpum.domain.show_windows_toast(title, body) }
                     resp
                 }
@@ -426,8 +507,17 @@ layer App.Goals: http.App, Ticker needs { std.sys.Fs, std.sys.Env, std.sys.Proce
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host, App.Goals } {
-        let _ = std.sys.Stdio.eprintln("Goals escuchando en http://127.0.0.1:${PORT} (y en la IP de Tailscale)")
-        http.serve_with(PORT, http.ServeOptions { addr: http.ANY_ADDR, tick_ms: .Some(15_000) }, { _ => { Ticker.tick(); .Continue } })?
+        let bind_any = match std.sys.Env.var("GOALS_BIND") {
+            .Some(v) => v == "any" || v == "0.0.0.0" || v == "1",
+            .None => false,
+        }
+        let addr = if bind_any { http.ANY_ADDR } else { http.LOOPBACK }
+        let _ = std.sys.Stdio.eprintln(if bind_any {
+            "Goals escuchando en http://0.0.0.0:${PORT} (loopback y red local)"
+        } else {
+            "Goals escuchando en http://127.0.0.1:${PORT} (loopback; GOALS_BIND=any para exponer en la red)"
+        })
+        http.serve_with(PORT, http.ServeOptions { addr, config: http.Config { max_body: MAX_BODY_BYTES }, tick_ms: .Some(15_000) }, { _ => { Ticker.tick(); .Continue } })?
     }
 }
 

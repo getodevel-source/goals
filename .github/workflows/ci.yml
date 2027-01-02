@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM (if missing)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Install Blood 0.0.28
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '0.0.28'
+          $script = Join-Path $env:RUNNER_TEMP 'install-blood.ps1'
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.ps1" -OutFile $script
+          pwsh -NoProfile -ExecutionPolicy Bypass -File $script -Version $ver -InstallRoot "$env:LOCALAPPDATA\Programs\Blood" -NoPathUpdate -SkipDoctor
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Version parity
+        shell: pwsh
+        run: |
+          $app = (Select-String -Path domain.blood -Pattern 'APP_VERSION: str = "([^"]+)"').Matches[0].Groups[1].Value
+          $pkg = (Select-String -Path package.blood -Pattern 'version: "([^"]+)"').Matches[0].Groups[1].Value
+          if ($app -ne $pkg) { throw "APP_VERSION ($app) != package.blood ($pkg)" }
+
+      - name: Check, lint, test
+        shell: pwsh
+        run: |
+          $env:Path = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Program Files\LLVM\bin;$env:Path"
+          blood check
+          blood lint
+          $env:BLOOD_NO_VERDICT_CACHE = '1'
+          blood test
+
+      - name: Build executables
+        shell: pwsh
+        run: |
+          $env:Path = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Program Files\LLVM\bin;$env:Path"
+          blood build pumpum.main -o .\goals.exe
+          blood build pumpum.app.main -o .\GoalsApp.exe
+          blood build pumpum.launcher.main -o .\GoalsDesktop.exe
+          blood build pumpum.release.main -o .\release.exe

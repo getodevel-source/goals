@@ -40,7 +40,7 @@ flowchart LR
 | Actor o sistema | Rol | Integración | Owner |
 |---|---|---|---|
 | Dueño en la PC | Único usuario; crea y consulta todo el estado | App nativa `GoalsApp.exe` abierta por `GoalsDesktop.exe` (`desktop/goals_launcher.blood:main`) | — |
-| Dueño en el celular | Mismo usuario, acceso remoto opcional | HTTPS en `https://geto-1.taile47ce8.ts.net:8444` vía `tailscale serve` (`main.blood:PUBLIC_URL`); el servidor escucha en `http.ANY_ADDR` (`main.blood:main`) | TBD |
+| Dueño en el celular | Mismo usuario, acceso remoto opcional | HTTPS vía `tailscale serve` (URL en `GOALS_PUBLIC_URL`, `domain.blood:public_url`); el servidor escucha en loopback por defecto (`GOALS_BIND=any` lo expone en la red) (`main.blood:main`) | TBD |
 | App nativa | UI de escritorio: 9 pantallas + Notificaciones, tema claro/oscuro | Escribe `data/goals.json` directo (no usa la API); mutaciones de `pumpum.domain` | TBD |
 | Tailscale | Termina TLS y expone la API local al tailnet | `tailscale serve --bg --https=8444 http://127.0.0.1:8787` (`README.md`, `AGENTS.md`) | TBD |
 | GitHub releases (`getodevel-source/goals`) | Publica los zip de release y `SHA256SUMS.txt`; origen del actualizador | `curl.exe` a `github.com/<repo>/releases/latest` y `/releases/download/...` (`domain.blood:UPDATE_REPO`, `gh_latest_tag`, `install_update`) | TBD |
@@ -51,6 +51,6 @@ Fuera del sistema: no hay backend remoto, cuentas, base de datos ni telemetría;
 ## Open questions
 
 - ¿Goals es estrictamente monousuario o se prevé más de un usuario/dispositivo concurrente sobre el mismo `data/goals.json`? `TBD (owner: TBD)`
-- ¿Quién es el owner operativo de la instancia de Tailscale (`geto-1.taile47ce8.ts.net`) y del repo `getodevel-source/goals`? `TBD (owner: TBD)`
+- ¿Quién es el owner operativo del repo `getodevel-source/goals`? `TBD (owner: TBD)`
 - ¿Hay otros sistemas externos previstos (por ejemplo, backup en la nube o sync entre dispositivos)? `TBD (owner: TBD)`
 - ¿La API JSON sigue siendo la superficie pública para un futuro cliente móvil o alcanza con el acceso por Tailscale? `TBD (owner: TBD)`

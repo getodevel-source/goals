@@ -350,6 +350,58 @@ pub fn seed_data() -> AppData {
     }
 }
 
+/// Semilla enriquecida para capturas/demos: perfil, tareas de hoy, salud de hoy,
+/// reset del mes actual y un mes anterior de finanzas para comparativas.
+pub fn demo_data(today: str) -> AppData {
+    let d = seed_data()
+    d.settings.name = "Sofía"
+    d.settings.word = "Presencia"
+    let day = if today.len() == 10u64 { today.clone() } else { "2027-01-02" }
+    let mk = month_of(day)
+    let latest_mk = ""
+    for t in d.transactions {
+        let tm = month_of(t.date)
+        if tm > latest_mk { latest_mk = tm }
+    }
+    let prev_mk = if latest_mk.len() == 7u64 { month_add(latest_mk, -1i64) } else { month_add(mk, -1i64) }
+    let yday = date_of(day_of(day) - 1i64)
+    d.focus.retain({ f => f.date != day })
+    d.focus.push(FocusTask { id: 511, date: day.clone(), text: "Terminar la presentación del proyecto", done: false, priority: true })
+    d.focus.push(FocusTask { id: 512, date: day.clone(), text: "Llamar al banco", done: true, priority: false })
+    d.focus.push(FocusTask { id: 513, date: day.clone(), text: "Comprar regalo para mamá", done: false, priority: false })
+    let habit_ids: [u64; 3] = [1u64, 2u64, 3u64]
+    for hid in habit_ids {
+        let has_today = false
+        let has_yday = false
+        for l in d.habit_logs {
+            if l.habit_id == hid && l.date == day { has_today = true }
+            if l.habit_id == hid && l.date == yday { has_yday = true }
+        }
+        if !has_today { d.habit_logs.push(HabitLog { habit_id: hid, date: day.clone(), done: true }) }
+        if !has_yday { d.habit_logs.push(HabitLog { habit_id: hid, date: yday.clone(), done: true }) }
+    }
+    let has_health = false
+    for h in d.health { if h.date == day { has_health = true } }
+    if !has_health {
+        d.health.push(HealthDay { date: day.clone(), water: 5, sleep: 7.5, mood: "Tranquila", weight: 62.4, note: "Dormí bien y salí a caminar temprano." })
+    }
+    let has_reset = false
+    for r in d.resets { if r.month == mk { has_reset = true } }
+    if !has_reset {
+        d.resets.push(ResetEntry { month: mk.clone(), worked: "1. Las caminatas de la mañana\n2. Terminar el curso\n3. Dormir mejor", letting_go: "La culpa por descansar.", intention: "Empezar por mí, sin apuro.", mood: "En paz", diary: "Un mes de pequeños avances que se sintieron grandes." })
+    }
+    let has_prev_tx = false
+    for t in d.transactions { if month_of(t.date) == prev_mk { has_prev_tx = true } }
+    if !has_prev_tx && prev_mk.len() == 7u64 {
+        d.transactions.push(Transaction { id: 351, date: "${prev_mk}-01", title: "Sueldo ${month_name_of(prev_mk)}", category: "Ingreso", flow: "income", amount: 800000 })
+        d.transactions.push(Transaction { id: 352, date: "${prev_mk}-08", title: "Alquiler", category: "Hogar", flow: "expense", amount: 300000 })
+        d.transactions.push(Transaction { id: 353, date: "${prev_mk}-14", title: "Supermercado", category: "Comida", flow: "expense", amount: 118000 })
+        d.transactions.push(Transaction { id: 354, date: "${prev_mk}-21", title: "Salida al cine", category: "Salidas", flow: "expense", amount: 17000 })
+    }
+    sanitize_appdata(mut d)
+    d
+}
+
 // ---------------- notifications ----------------
 pub fn push_notification(mut d: AppData, draft: Notification) -> Notification {
     let id = d.next_id
@@ -370,11 +422,17 @@ pub fn already_sent(d: AppData, key: str) -> bool {
 }
 
 pub fn hhmm_minutes(hm: str) -> i64 {
-    if hm.len() < 5 { return -1 }
-    let hh = std.num.parse_u64(hm[0..2]) ?? 0
-    let mm = std.num.parse_u64(hm[3..5]) ?? 0
-    if hh > 23 || mm > 59 { return -1 }
-    (hh * 60 + mm).to_i64()
+    if hm.len() != 5u64 { return -1 }
+    if hm.byte(2u64) != ':' { return -1 }
+    let b0 = hm.byte(0u64)
+    let b1 = hm.byte(1u64)
+    let b3 = hm.byte(3u64)
+    let b4 = hm.byte(4u64)
+    if b0 < '0' || b0 > '9' || b1 < '0' || b1 > '9' || b3 < '0' || b3 > '9' || b4 < '0' || b4 > '9' { return -1 }
+    let hh = (b0 - '0').to_u64() * 10u64 + (b1 - '0').to_u64()
+    let mm = (b3 - '0').to_u64() * 10u64 + (b4 - '0').to_u64()
+    if hh > 23u64 || mm > 59u64 { return -1 }
+    (hh * 60u64 + mm).to_i64()
 }
 
 pub fn month_key_of(today: str) -> str {
@@ -503,14 +561,19 @@ pub fn habit_add(mut d: AppData, p: HabitAdd) {
 }
 
 pub fn habit_toggle(mut d: AppData, p: HabitToggle) needs { std.sys.Clock } {
-    let found = false
-    let now_done = true
+    let habit_found = false
     let habit_title = "Hábito"
     for h in d.habits {
-        if h.id == p.habit_id { habit_title = h.title.clone() }
+        if h.id == p.habit_id {
+            habit_found = true
+            habit_title = h.title.clone()
+        }
     }
+    if !habit_found { return }
+    let found = false
+    let now_done = true
     for log in mut d.habit_logs {
-        if log.habit_id == p.habit_id && log.date == p.date {
+        if !found && log.habit_id == p.habit_id && log.date == p.date {
             log.done = !log.done
             now_done = log.done
             found = true
@@ -524,8 +587,12 @@ pub fn habit_toggle(mut d: AppData, p: HabitToggle) needs { std.sys.Clock } {
     if now_done && d.notify.achievements_enabled {
         let today = p.date.clone()
         let done: u64 = 0
-        for l in d.habit_logs {
-            if l.date == today && l.done { done += 1 }
+        for h in d.habits {
+            let has_done = false
+            for l in d.habit_logs {
+                if l.habit_id == h.id && l.date == today && l.done { has_done = true }
+            }
+            if has_done { done += 1 }
         }
         let total = d.habits.len()
         let at = "${today} ${local_hm_or_now()}"
@@ -1019,7 +1086,7 @@ pub fn habit_streak(d: AppData, today: str) -> u64 {
     if day == 0i64 { return 0u64 }
     if !day_has_done(d, date_of(day)) { day -= 1i64 }
     let n: u64 = 0u64
-    while n < 365u64 {
+    while n < 20000u64 {
         if !day_has_done(d, date_of(day)) { break }
         n += 1u64
         day -= 1i64
@@ -1299,7 +1366,7 @@ pub fn habit_streak_for(d: AppData, habit_id: u64, today: str) -> u64 {
     if day == 0i64 { return 0u64 }
     if !habit_done(d, habit_id, date_of(day)) { day -= 1i64 }
     let n: u64 = 0u64
-    while n < 365u64 {
+    while n < 20000u64 {
         if !habit_done(d, habit_id, date_of(day)) { break }
         n += 1u64
         day -= 1i64
@@ -1609,11 +1676,41 @@ pub fn health_dates(d: AppData) -> Vec<str> {
     out
 }
 
-/// Racha más alta entre todos los hábitos para la fecha `today`.
+/// Racha más larga histórica de un hábito (días consecutivos con log `done`).
+pub fn habit_best_for(d: AppData, habit_id: u64) -> u64 {
+    let days: Vec<i64> = []
+    for l in d.habit_logs {
+        if l.habit_id == habit_id && l.done {
+            let day = day_of(l.date)
+            if day > 0i64 && !days.contains(day) { days.push(day) }
+        }
+    }
+    if days.len() == 0u64 { return 0u64 }
+    days.sort()
+    let best: u64 = 0u64
+    let cur: u64 = 1u64
+    let prev = days[0]
+    for i in 1..days.len() {
+        let day = days[i]
+        if day == prev { continue }
+        if day == prev + 1i64 {
+            cur += 1u64
+        } else {
+            cur = 1u64
+        }
+        if cur > best { best = cur }
+        prev = day
+    }
+    if cur > best { best = cur }
+    best
+}
+
+/// Racha más alta histórica entre todos los hábitos para la fecha `today`.
 pub fn habit_best_streak(d: AppData, today: str) -> u64 {
+    let _ = today
     let best = 0u64
     for h in d.habits {
-        let s = habit_streak_for(d, h.id, today)
+        let s = habit_best_for(d, h.id)
         if s > best { best = s }
     }
     best
@@ -1662,11 +1759,11 @@ pub fn signed_comma1(v: f64) -> str {
 // ---------------- ajustes, respaldo y acento (pantalla Configuración) ----------------
 
 /// Versión visible en Configuración (la misma que reporta /api/system).
-pub const APP_VERSION: str = "0.5.3"
+pub const APP_VERSION: str = "0.6.0"
 
-/// URL pública de Tailscale con la que se accede desde el celular.
+/// URL pública configurable (p. ej. la URL de Tailscale serve). Por defecto, la API local.
 pub fn public_url() -> str needs { std.sys.Env } {
-    std.sys.Env.var("GOALS_PUBLIC_URL") ?? "https://geto-1.taile47ce8.ts.net:8444"
+    std.sys.Env.var("GOALS_PUBLIC_URL") ?? "http://127.0.0.1:8787"
 }
 
 /// Acentos ofrecidos por los swatches de Configuración (orden del frame Doop).
@@ -1742,26 +1839,135 @@ pub fn import_backup() -> Option<AppData> needs { std.sys.Fs, std.sys.Env, std.s
     }
 }
 
+/// Copia el AppData actual a data/goals.before-import.json antes de reemplazarlo.
+pub fn backup_before_import(d: AppData) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let dir = "${data_home()}/data"
+    let made: Option<bool> = try { std.sys.Fs.make_dir_all(dir)?; true }
+    match made {
+        .Some(_) => (),
+        .None => return false,
+    }
+    match (try std.sys.Fs.write_atomic("${dir}/goals.before-import.json", std.bytes.of_str(std.json.encode(d)))) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+/// Mueve un goals.json ilegible a un backup con nombre libre (goals.old.json, goals.old.1.json…)
+/// sin pisar backups anteriores. Devuelve la ruta nueva o "" si no se pudo mover.
+pub fn move_corrupt_data(path: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let home = data_home()
+    for i in 0..100u64 {
+        let candidate = if i == 0u64 { "${home}/data/goals.old.json" } else { "${home}/data/goals.old.${i}.json" }
+        if !(std.sys.Fs.exists(candidate) ?? false) {
+            match (try std.sys.Fs.rename(path, candidate)) {
+                .Ok(_) => return candidate,
+                .Err(_) => return "",
+            }
+        }
+    }
+    ""
+}
+
+/// true si `s` es una fecha ISO YYYY-MM-DD real del calendario.
+pub fn valid_iso_date(s: str) -> bool {
+    if s.len() != 10u64 { return false }
+    if s.byte(4u64) != '-' || s.byte(7u64) != '-' { return false }
+    for i in 0..10u64 {
+        if i == 4u64 || i == 7u64 { continue }
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    let y = parse_u(s, 0u64, 4u64)
+    let m = parse_u(s, 5u64, 2u64)
+    let d = parse_u(s, 8u64, 2u64)
+    if y < 1900u64 || y > 9999u64 || m < 1u64 || m > 12u64 || d < 1u64 { return false }
+    d <= days_in_month(y, m)
+}
+
+/// Normaliza un AppData importado: versión/IDs, flujos y logs huérfanos.
+pub fn sanitize_appdata(mut d: AppData) {
+    if d.settings.year < 2000u64 || d.settings.year > 9999u64 { d.settings.year = 2027u64 }
+    if d.settings.language.is_empty() { d.settings.language = "es-LA" }
+    if d.settings.accent.is_empty() { d.settings.accent = "summit" }
+    if d.settings.pin_enabled && d.settings.pin.trim().is_empty() { d.settings.pin_enabled = false }
+    let max_id: u64 = 0u64
+    for g in d.goals {
+        if g.id > max_id { max_id = g.id }
+        for m in g.milestones { if m.id > max_id { max_id = m.id } }
+    }
+    for h in d.habits { if h.id > max_id { max_id = h.id } }
+    for e in d.events { if e.id > max_id { max_id = e.id } }
+    for t in d.transactions { if t.id > max_id { max_id = t.id } }
+    for v in d.vision { if v.id > max_id { max_id = v.id } }
+    for f in d.focus { if f.id > max_id { max_id = f.id } }
+    for n in d.notifications { if n.id > max_id { max_id = n.id } }
+    if d.next_id <= max_id { d.next_id = max_id + 1u64 }
+    if d.next_id == 0u64 { d.next_id = 1u64 }
+    for t in mut d.transactions {
+        if t.flow != "income" && t.flow != "expense" { t.flow = "expense" }
+    }
+    let valid_logs: Vec<HabitLog> = []
+    for l in d.habit_logs {
+        let exists = false
+        for h in d.habits { if h.id == l.habit_id { exists = true } }
+        if exists { valid_logs.push(l.clone()) }
+    }
+    d.habit_logs = valid_logs
+}
+
 /// Crea o desactiva el acceso directo de inicio de Windows (misma copia que usa el servidor:
 /// %APPDATA%/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs).
 pub fn autostart_apply(enabled: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let appdata = std.sys.Env.var("APPDATA") ?? "C:/Users/juans/AppData/Roaming"
+    let appdata = match std.sys.Env.var("APPDATA") {
+        .Some(v) => v,
+        .None => return false,
+    }
     let path = "${appdata}/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs"
+    let off_path = "${path}.off"
     if enabled {
         let exe = std.sys.Env.var("GOALS_EXE") ?? "${exe_dir()}/goals.exe"
-        let content = "Set sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"\"\"${exe}\"\"\", 0, False\r\n"
-        match (try std.sys.Fs.write_atomic(path, std.bytes.of_str(content))) {
+        let exe_esc = exe.replace("\"", "\"\"")
+        let content = "Set sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"\"\"${exe_esc}\"\"\", 0, False\r\n"
+        let bytes = utf16le_with_bom(content)
+        if (std.sys.Fs.exists(off_path) ?? false) {
+            let _ = match (try std.sys.Fs.remove(off_path)) { .Ok(_) => (), .Err(_) => () }
+        }
+        match (try std.sys.Fs.write_atomic(path, bytes.view_of())) {
             .Ok(_) => true,
             .Err(_) => false,
         }
     } else {
         let exists = std.sys.Fs.exists(path) ?? false
         if !exists { return true }
-        match (try std.sys.Fs.rename(path, "${path}.off")) {
+        if (std.sys.Fs.exists(off_path) ?? false) {
+            let _ = match (try std.sys.Fs.remove(off_path)) { .Ok(_) => (), .Err(_) => () }
+        }
+        match (try std.sys.Fs.rename(path, off_path)) {
             .Ok(_) => true,
             .Err(_) => false,
         }
     }
+}
+
+/// Codifica un texto como UTF-16LE con BOM (WScript lee .vbs con acentos si tiene BOM).
+priv fn utf16le_with_bom(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(0xFFu8)
+    b.push_byte(0xFEu8)
+    for ch in s.chars() {
+        let cp: u32 = ch
+        if cp <= 0xFFFFu32 {
+            b.push_u16_le(cp.to_u16())
+        } else {
+            let v = cp - 0x10000u32
+            let hi: u32 = 0xD800u32 + (v >> 10u32)
+            let lo: u32 = 0xDC00u32 + (v & 0x3FFu32)
+            b.push_u16_le(hi.to_u16())
+            b.push_u16_le(lo.to_u16())
+        }
+    }
+    b
 }
 
 // ---------------- bandeja de notificaciones (helpers puros) ----------------
@@ -1805,8 +2011,25 @@ pub fn notif_time_label(at: str, today: str) -> str {
 
 // ---------------- toasts nativos de Windows (WinRT por PowerShell inline) ----------------
 /// Escapa un texto para un literal de PowerShell entre comillas simples ('...' → '''...').
+/// Las comillas tipográficas también delimitan strings en PowerShell: se normalizan a
+/// apóstrofes ASCII escapados y se descartan caracteres de control.
 pub fn ps_single_quote(s: str) -> str {
-    s.replace("'", "''")
+    let out = ""
+    for ch in s.chars() {
+        let u: u32 = ch
+        if u == 39u32 || u == 8216u32 || u == 8217u32 {
+            std.text.push_scalar(mut out, 39u32)
+            std.text.push_scalar(mut out, 39u32)
+        } else if u == 8220u32 || u == 8221u32 {
+            std.text.push_scalar(mut out, 39u32)
+            std.text.push_scalar(mut out, 39u32)
+        } else if u < 32u32 {
+            std.text.push_scalar(mut out, 32u32)
+        } else {
+            std.text.push_scalar(mut out, u)
+        }
+    }
+    out
 }
 
 /// Script PowerShell inline que muestra un toast WinRT nativo: sin archivos auxiliares en
@@ -1832,14 +2055,23 @@ pub fn show_windows_toast(title: str, body: str) -> bool needs { std.sys.Process
         timeout_ns: 15_000_000_000,
         raw_win_args: .None,
     }
-    let sent = try {
-        std.sys.Process.run(cmd)?
-        true
-    } catch {
-        _ => {
+    let sent = match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => match out.status {
+            .Code { code: c } => {
+                if c != 0u8 {
+                    let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
+                }
+                c == 0u8
+            },
+            _ => {
+                let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
+                false
+            },
+        },
+        .Err(_) => {
             let _ = std.sys.Stdio.eprintln("Goals: no se pudo mostrar la notificación de Windows")
             false
-        }
+        },
     }
     sent
 }
@@ -1879,6 +2111,27 @@ pub fn release_tag_from_url(raw: str) -> str {
     let t = raw.trim()
     if !t.starts_with(prefix) { return "" }
     t[prefix.len()..].trim().clone()
+}
+
+/// true si `v` es una versión X.Y.Z numérica (sin prefijo `v`, sin prerelease).
+pub fn valid_version(v: str) -> bool {
+    let t = v.trim()
+    if t.len() == 0u64 || t.len() > 20u64 { return false }
+    let parts: u64 = 1u64
+    let digits: u64 = 0u64
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b == '.' {
+            if digits == 0u64 { return false }
+            parts += 1u64
+            digits = 0u64
+        } else if b >= '0' && b <= '9' {
+            digits += 1u64
+        } else {
+            return false
+        }
+    }
+    parts == 3u64 && digits > 0u64
 }
 
 /// Parte `idx` (0, 1, 2) de una versión con puntos; ausente o sin dígitos vale 0.
@@ -1937,7 +2190,7 @@ pub fn update_apply_script(source: str, dest: str, exe: str) -> str {
     let src = ps_single_quote(source)
     let dst = ps_single_quote(dest)
     let target = ps_single_quote(exe)
-    "$$ErrorActionPreference = 'SilentlyContinue'; $$src = '${src}'; $$dst = '${dst}'; $$target = '${target}'; $$logDir = Join-Path $$dst 'data'; New-Item -ItemType Directory -Force -Path $$logDir | Out-Null; $$log = Join-Path $$logDir 'update-apply.log'; function WriteLog($$m) { Add-Content -Path $$log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $$m) }; WriteLog ('start ' + $$target); $$appWas = [bool](Get-Process -Name 'GoalsApp' -ErrorAction SilentlyContinue); Start-Sleep -Milliseconds 200; Get-Process -Name 'GoalsApp' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process -Name 'goals' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 700; function CopyRetry($$from, $$to) { for ($$n = 0; $$n -lt 30; $$n++) { try { Copy-Item -Force -Path $$from -Destination $$to -ErrorAction Stop; return $$true } catch { Start-Sleep -Milliseconds 200 } }; return $$false }; $$assets = Join-Path $$src 'assets'; if (Test-Path $$assets) { Get-ChildItem -Path $$assets -Recurse -File | ForEach-Object { $$rel = $$_.FullName.Substring($$assets.Length).TrimStart([char]92); $$to = Join-Path (Join-Path $$dst 'assets') $$rel; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $$to) | Out-Null; if (-not (CopyRetry $$_.FullName $$to)) { WriteLog ('fail ' + $$to) } } }; Get-ChildItem -Path $$src -File | ForEach-Object { if ($$_.Name -ne 'Goals.zip' -and $$_.Name -ne 'SHA256SUMS.txt') { $$to = Join-Path $$dst $$_.Name; if (-not (CopyRetry $$_.FullName $$to)) { WriteLog ('fail ' + $$to) } } }; $$apiExe = Join-Path (Join-Path $$src 'api') 'goals.exe'; if (Test-Path $$apiExe) { $$to = Join-Path $$dst 'goals.exe'; if (CopyRetry $$apiExe $$to) { Remove-Item -Recurse -Force (Join-Path $$dst 'api') -ErrorAction SilentlyContinue } else { WriteLog ('fail ' + $$to) } }; WriteLog 'copy done'; $$server = Join-Path $$dst 'goals.exe'; $$app = Join-Path $$dst 'GoalsApp.exe'; if ($$target -eq 'goals.exe') { if (Test-Path $$server) { Start-Process -FilePath $$server -WorkingDirectory $$dst -WindowStyle Hidden }; if ($$appWas -and (Test-Path $$app)) { Start-Process -FilePath $$app -WorkingDirectory $$dst } } else { if (Test-Path $$server) { Start-Process -FilePath $$server -WorkingDirectory $$dst -WindowStyle Hidden }; if (Test-Path $$app) { Start-Process -FilePath $$app -WorkingDirectory $$dst } }; WriteLog 'done'"
+    "$$ErrorActionPreference = 'SilentlyContinue'; $$src = '${src}'; $$dst = '${dst}'; $$target = '${target}'; $$logDir = Join-Path $$dst 'data'; New-Item -ItemType Directory -Force -Path $$logDir | Out-Null; $$log = Join-Path $$logDir 'update-apply.log'; function WriteLog($$m) { Add-Content -Path $$log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $$m) }; WriteLog ('start ' + $$target); $$appWas = [bool](Get-Process -Name 'GoalsApp' -ErrorAction SilentlyContinue); $$serverWas = [bool](Get-Process -Name 'goals' -ErrorAction SilentlyContinue); Get-Process -Name 'GoalsApp' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process -Name 'goals' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; for ($$i = 0; $$i -lt 40; $$i++) { if (-not (Get-Process -Name 'GoalsApp' -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'goals' -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 100 }; function CopyRetry($$from, $$to) { for ($$n = 0; $$n -lt 30; $$n++) { try { Copy-Item -Force -Path $$from -Destination $$to -ErrorAction Stop; return $$true } catch { Start-Sleep -Milliseconds 200 } }; return $$false }; $$failed = $$false; $$assets = Join-Path $$src 'assets'; if (Test-Path $$assets) { foreach ($$f in (Get-ChildItem -Path $$assets -Recurse -File)) { $$rel = $$f.FullName.Substring($$assets.Length).TrimStart([char]92); $$to = Join-Path (Join-Path $$dst 'assets') $$rel; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $$to) | Out-Null; if (-not (CopyRetry $$f.FullName $$to)) { $$failed = $$true; WriteLog ('fail ' + $$to) } } }; $$lic = Join-Path $$src 'licenses'; if (Test-Path $$lic) { foreach ($$f in (Get-ChildItem -Path $$lic -Recurse -File)) { $$rel = $$f.FullName.Substring($$lic.Length).TrimStart([char]92); $$to = Join-Path (Join-Path $$dst 'licenses') $$rel; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $$to) | Out-Null; if (-not (CopyRetry $$f.FullName $$to)) { $$failed = $$true; WriteLog ('fail ' + $$to) } } }; foreach ($$f in (Get-ChildItem -Path $$src -File)) { if ($$f.Name -ne 'Goals.zip' -and $$f.Name -ne 'SHA256SUMS.txt') { $$to = Join-Path $$dst $$f.Name; if (-not (CopyRetry $$f.FullName $$to)) { $$failed = $$true; WriteLog ('fail ' + $$to) } } }; $$apiExe = Join-Path (Join-Path $$src 'api') 'goals.exe'; if (Test-Path $$apiExe) { $$to = Join-Path $$dst 'goals.exe'; if (CopyRetry $$apiExe $$to) { Remove-Item -Recurse -Force (Join-Path $$dst 'api') -ErrorAction SilentlyContinue } else { $$failed = $$true; WriteLog ('fail ' + $$to) } }; if ($$failed) { WriteLog 'aborted'; exit 1 }; WriteLog 'copy done'; $$server = Join-Path $$dst 'goals.exe'; $$app = Join-Path $$dst 'GoalsApp.exe'; if ($$target -eq 'goals.exe') { if ((Test-Path $$server) -and ($$serverWas -or -not $$appWas)) { Start-Process -FilePath $$server -WorkingDirectory $$dst -WindowStyle Hidden }; if ($$appWas -and (Test-Path $$app)) { Start-Process -FilePath $$app -WorkingDirectory $$dst } } else { if ((Test-Path $$server) -and $$serverWas) { Start-Process -FilePath $$server -WorkingDirectory $$dst -WindowStyle Hidden }; if (Test-Path $$app) { Start-Process -FilePath $$app -WorkingDirectory $$dst } }; Remove-Item -Recurse -Force (Split-Path -Parent $$src) -ErrorAction SilentlyContinue; WriteLog 'done'"
 }
 
 /// Script de migración del layout transitorio `api/goals.exe` → `goals.exe` (para updates
@@ -2023,6 +2276,9 @@ pub fn check_update() -> UpdateInfo needs { std.sys.Process } {
     match (try gh_latest_tag()) {
         .Ok(tag) => {
             let latest = if tag.starts_with("v") { tag[1..].clone() } else { tag.clone() }
+            if !valid_version(latest) {
+                return UpdateInfo { current: APP_VERSION.clone(), latest: APP_VERSION.clone(), available: false, url: "", notes: "", error: "GitHub devolvió una versión con formato inesperado." }
+            }
             UpdateInfo {
                 current: APP_VERSION.clone(),
                 latest: latest.clone(),
@@ -2039,6 +2295,7 @@ pub fn check_update() -> UpdateInfo needs { std.sys.Process } {
 /// SHA-256 en hex de un archivo (vacío si no se puede leer).
 priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
+    if bytes.len() == 0u64 { return "" }
     let digest = std.crypto.sha256(bytes.view_of())
     std.enc.hex_str(digest)
 }
@@ -2049,6 +2306,9 @@ pub fn install_update_restarting(exe: str) -> UpdateInfo needs { std.sys.Process
     let info = check_update()
     if !info.available || info.url.len() == 0 {
         return info
+    }
+    if !valid_version(info.latest) {
+        return UpdateInfo { current: info.current, latest: info.latest, available: false, url: "", notes: info.notes, error: "La versión de la actualización no es válida." }
     }
     let dir = "${data_home()}/data/updates/${info.latest}"
     if std.sys.Fs.exists(dir) ?? false {
@@ -2064,7 +2324,7 @@ pub fn install_update_restarting(exe: str) -> UpdateInfo needs { std.sys.Process
     let zip_path = "${dir}/Goals.zip"
     let dl = std.sys.Command {
         program: "curl.exe",
-        args: ["-fsSL", "--max-time", "180", "-o", zip_path.clone(), info.url.clone()],
+        args: ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "180", "-o", zip_path.clone(), info.url.clone()],
         cwd: "",
         env: .None,
         stdout: .Null,
@@ -2084,7 +2344,7 @@ pub fn install_update_restarting(exe: str) -> UpdateInfo needs { std.sys.Process
     let asset_name = update_asset_name(info.latest)
     let sums_cmd = std.sys.Command {
         program: "curl.exe",
-        args: ["-fsSL", "--max-time", "30", "-o", sums_path.clone(), update_sums_url(info.latest)],
+        args: ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "30", "-o", sums_path.clone(), update_sums_url(info.latest)],
         cwd: "",
         env: .None,
         stdout: .Null,
@@ -2128,7 +2388,8 @@ pub fn install_update_restarting(exe: str) -> UpdateInfo needs { std.sys.Process
         return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo descomprimir la actualización." }
     }
     // aplicador inline: espera a que el proceso actual termine, copia y relanza la app
-    let home = data_home()
+    // Los binarios se instalan en la carpeta del ejecutable (no en data_home).
+    let home = exe_dir()
     let apply_cmd = std.sys.Command {
         program: "powershell.exe",
         args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", update_apply_script(dir, home, exe)],

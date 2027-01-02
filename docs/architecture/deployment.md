@@ -37,7 +37,7 @@ flowchart TB
 | Ambiente | URL | Dónde corre | Desplegado por | Datos |
 |---|---|---|---|---|
 | Desarrollo local | `http://127.0.0.1:8787` | Repo clonado en la PC; los tres exes en la raíz (`AGENTS.md`) y `GOALS_HOME` opcional apuntando al repo | Manual: `blood build` de los tres entries y ejecutar `GoalsDesktop.exe` / `GoalsApp.exe` | `<repo>/data/goals.json` |
-| Instalación de usuario | `http://127.0.0.1:8787` local; opcional `https://geto-1.taile47ce8.ts.net:8444` (`main.blood:PUBLIC_URL`) | Carpeta descomprimida del zip (por ejemplo `%LOCALAPPDATA%\Programs\Goals`) | Descomprimir `Goals-<ver>-windows-x86_64.zip` y abrir `GoalsDesktop.exe` | `<home>/data/goals.json`, donde `<home>` = `GOALS_HOME` o carpeta del ejecutable (`domain.blood:data_home`) |
+| Instalación de usuario | `http://127.0.0.1:8787` local; opcional URL de Tailscale en `GOALS_PUBLIC_URL` (`domain.blood:public_url`) | Carpeta descomprimida del zip (por ejemplo `%LOCALAPPDATA%\Programs\Goals`) | Descomprimir `Goals-<ver>-windows-x86_64.zip` y abrir `GoalsDesktop.exe` | `<home>/data/goals.json`, donde `<home>` = `GOALS_HOME` o carpeta del ejecutable (`domain.blood:data_home`) |
 | Release publicada | `https://github.com/getodevel-source/goals/releases` (`domain.blood:UPDATE_REPO`) | GitHub | Manual: commit + tag `vX.Y.Z` + `gh release create` (`AGENTS.md`) | Assets `Goals-<ver>-windows-x86_64.zip` y `SHA256SUMS.txt` |
 
 ## Flujo de build y publicación
@@ -83,7 +83,7 @@ El flujo completo de actualización (check, descarga, verificación SHA-256, apl
 
 - Toolchain: `blood` en `%LOCALAPPDATA%\Programs\Blood\bin` y LLVM en `%LOCALAPPDATA%\Programs\LLVM\bin` (`AGENTS.md`).
 - Arranque: no hay scripts de arranque; se ejecutan los binarios compilados (`.\GoalsApp.exe`, `.\goals.exe`, `.\GoalsDesktop.exe`). La API escribe su mensaje de arranque y sus errores por stderr.
-- Puerto `8787` (`main.blood:PORT`, `http.serve_with` en `main.blood:main`). Acceso remoto opcional: `tailscale serve --bg --https=8444 http://127.0.0.1:8787` (`README.md`, `AGENTS.md`), que expone la URL fija de `main.blood:PUBLIC_URL`.
+- Puerto `8787` (`main.blood:PORT`, `http.serve_with` en `main.blood:main`). Acceso remoto opcional: `tailscale serve --bg --https=8444 http://127.0.0.1:8787` (`README.md`, `AGENTS.md`), que expone la URL configurada en `GOALS_PUBLIC_URL` (`domain.blood:public_url`).
 - Prueba del lanzador en seco: `$env:GOALS_LAUNCHER_DRY='1'; .\GoalsDesktop.exe` (`README.md`, `desktop/goals_launcher.blood:is_dry`).
 - Renders headless de la app: `GOALS_PORA_SCREEN=<pantalla>` + `.\GoalsApp.exe --headless-render` (`app/main.blood:headless_render`).
 - Detalle paso a paso en [../operations/local-setup.md](../operations/local-setup.md); variables y constantes en [../operations/config.md](../operations/config.md).

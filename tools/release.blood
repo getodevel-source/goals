@@ -131,8 +131,26 @@ priv fn copy_into(from: str, to: str) -> bool needs { std.sys.Fs, std.sys.Stdio 
 /// SHA-256 en hex de un archivo (vacío si no se puede leer).
 priv fn sha256_file(path: str) -> str needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read_regular_bounded(path, 300_000_000) ?? std.bytes.Bytes.new()
+    if bytes.len() == 0u64 { return "" }
     let digest = std.crypto.sha256(bytes.view_of())
     std.enc.hex_str(digest)
+}
+
+/// Lee `version: "X.Y.Z"` de package.blood; "" si no se encuentra.
+priv fn package_version(root: str) -> str needs { std.sys.Fs } {
+    let path = "${root}/package.blood"
+    let t = std.sys.Fs.read_text(path) ?? ""
+    for line in t.lines() {
+        let s = line.trim()
+        if s.starts_with("version:") {
+            let raw = s[8..].trim()
+            if raw.len() >= 2u64 && raw.byte(0u64) == 34u8 && raw.byte(raw.len() - 1u64) == 34u8 {
+                return raw[1..raw.len() - 1u64].clone()
+            }
+            return raw.clone()
+        }
+    }
+    ""
 }
 
 /// Tamaño en bytes de un archivo (0 si no se puede leer).
@@ -158,6 +176,10 @@ pub fn main() -> u8 {
         let root = repo_root()
         let version = pumpum.domain.APP_VERSION
         out_line("== Goals release ${version} ==")
+        let pkg_ver = package_version(root)
+        if pkg_ver.len() == 0u64 || pkg_ver != version {
+            return fail_exit("APP_VERSION (${version}) no coincide con package.blood (${pkg_ver})")
+        }
         let skip_build = has_flag("--skip-build")
         let no_zip = has_flag("--no-zip")
         let env = child_env()
@@ -196,8 +218,21 @@ pub fn main() -> u8 {
         }
 
         // documentación, fuentes y versión dentro de la carpeta de la release
-        out_line("-- copiar README.md, fuentes y VERSION")
+        out_line("-- copiar README.md, licencias, fuentes y VERSION")
         if !copy_into("${root}/README.md", "${stage}/README.md") { return 1u8 }
+        if !copy_into("${root}/LICENSE", "${stage}/LICENSE") { return 1u8 }
+        if !copy_into("${root}/THIRD_PARTY_NOTICES.md", "${stage}/THIRD_PARTY_NOTICES.md") { return 1u8 }
+        if !copy_into("${root}/CHANGELOG.md", "${stage}/CHANGELOG.md") { return 1u8 }
+        if !copy_into("${root}/PRIVACY.md", "${stage}/PRIVACY.md") { return 1u8 }
+        let lic_dir = "${stage}/licenses"
+        match (try std.sys.Fs.make_dir_all(lic_dir)) {
+            .Ok(_) => {},
+            .Err(_) => return fail_exit("no se pudo crear ${lic_dir}"),
+        }
+        if !copy_into("${root}/licenses/PoraUI-Apache-2.0.txt", "${lic_dir}/PoraUI-Apache-2.0.txt") { return 1u8 }
+        if !copy_into("${root}/licenses/Blood-MIT.txt", "${lic_dir}/Blood-MIT.txt") { return 1u8 }
+        if !copy_into("${root}/licenses/Blood-THIRD-PARTY-NOTICES.md", "${lic_dir}/Blood-THIRD-PARTY-NOTICES.md") { return 1u8 }
+        if !copy_into("${root}/licenses/Lucide-ISC.txt", "${lic_dir}/Lucide-ISC.txt") { return 1u8 }
         let fonts_dir = "${stage}/assets/fonts"
         match (try std.sys.Fs.make_dir_all(fonts_dir)) {
             .Ok(_) => {},
@@ -228,7 +263,7 @@ pub fn main() -> u8 {
             }
         }
         out_line("-- zip ${zip_name}")
-        let tar_args: Vec<str> = ["-a", "-c", "-f", "${zip_name}", "-C", "${stage_name}", APP_EXE, LAUNCHER_EXE, "api", "README.md", "VERSION", "assets"]
+        let tar_args: Vec<str> = ["-a", "-c", "-f", "${zip_name}", "-C", "${stage_name}", APP_EXE, LAUNCHER_EXE, "api", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "PRIVACY.md", "licenses", "VERSION", "assets"]
         if !run_program("tar.exe", tar_args, dist, env) {
             return fail_exit("no se pudo armar ${zip}")
         }

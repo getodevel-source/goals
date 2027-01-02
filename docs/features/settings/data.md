@@ -33,7 +33,7 @@ Struct en `domain.blood:Settings`; defaults en `default_settings()`. Se persiste
 | `NotifySettings` | `AppData.notify` | switches de Notificaciones / `POST /api/notify/settings` | ver [Notificaciones — datos](../notifications/data.md) |
 | Respaldo | `<home>/data/goals.export.json` | `export_backup(data)` | copia completa del `AppData`; `import_backup()` lo lee y valida |
 | `Goals.vbs` | `%APPDATA%/Microsoft/Windows/Start Menu/Programs/Startup/Goals.vbs` | `autostart_apply(true)` (renombra a `.off` al desactivar) | lanza `GOALS_EXE` o `exe_dir()/goals.exe` oculto |
-| URL pública | - | `public_url()` = `GOALS_PUBLIC_URL` o `https://geto-1.taile47ce8.ts.net:8444` | la muestra la card API por Tailscale |
+| URL pública | - | `public_url()` = `GOALS_PUBLIC_URL` o `http://127.0.0.1:8787` | la muestra la card API por Tailscale |
 | Tema oscuro | `Model.theme` (memoria) | `CfgDarkToggle` | no se persiste |
 | Versión | `domain.blood:APP_VERSION` | — | chip de versión y comparación de actualizaciones |
 

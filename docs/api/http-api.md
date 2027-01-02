@@ -14,7 +14,9 @@ status: current
 
 Referencia mantenida a mano derivada de `main.blood` (rutas, handlers, actualizador) y `domain.blood` (payloads, structs y mutaciones): no se genera desde una especificación, no hay `docs/api/` generado. Al cambiar rutas, payloads o respuestas en `main.blood` o `domain.blood`, actualizá este documento en el mismo cambio.
 
-El servidor es un único binario Blood (`pumpum.main`) que atiende en `http.ANY_ADDR` (IPv4) el puerto `PORT = 8787` (`main.blood:9`, `main.blood:main`). Expone sólo la API JSON bajo `/api/*`: no sirve archivos estáticos, cualquier otra ruta responde `404 {"error": "not found"}` (`main.blood:not_found_response`). La UI es la app nativa (`app/main.blood`), que lee y escribe `data/goals.json` directo; la API es para integraciones y para el acceso por Tailscale. Los structs y las mutaciones viven en `domain.blood` (namespace `pumpum.domain`), compartidos con la app nativa (`domain.blood:3-5`).
+El servidor es un único binario Blood (`pumpum.main`) que atiende en loopback (`http.LOOPBACK`, o `http.ANY_ADDR` con `GOALS_BIND=any`) el puerto `PORT = 8787` (`main.blood:9`, `main.blood:main`). Expone sólo la API JSON bajo `/api/*`: no sirve archivos estáticos, cualquier otra ruta responde `404 {"error": "not found"}` (`main.blood:not_found_response`). La UI es la app nativa (`app/main.blood`), que lee y escribe `data/goals.json` directo; la API es para integraciones y para el acceso por Tailscale. Los structs y las mutaciones viven en `domain.blood` (namespace `pumpum.domain`), compartidos con la app nativa (`domain.blood:3-5`).
+
+> **v0.6.0 — consistencia y seguridad**: la API recarga `data/goals.json` en cada request/tick y persiste bajo mutex (las mutaciones son atómicas sobre el archivo). `GET /api/state` y `GET /api/export` omiten `settings.pin`. `POST /api/import` sanea IDs, flujos y logs huérfanos, y escribe antes `data/goals.before-import.json`. Los cuerpos mayores a 2 MiB se rechazan; un PIN activo con menos de 4 dígitos numéricos se rechaza con `400`; las fechas inválidas o futuras en `POST /api/habits/toggle` se rechazan con `400`; `daily_time` debe ser `HH:MM` numérico real. Algunas referencias de línea de este documento son anteriores a 0.6.0; los nombres de funciones y rutas siguen siendo válidos.
 
 ## Convenciones de la API
 
@@ -239,7 +241,7 @@ Todas responden `AppData`.
 | `version` | `str` | `pumpum.domain.APP_VERSION` (`domain.blood:1468`) |
 | `data_path` | `str` | ruta de `data/goals.json` (`domain.blood:data_file`, 220-222) |
 | `port` | `u16` | `const PORT` (`main.blood:9`) |
-| `public_url` | `str` | `const PUBLIC_URL` (`main.blood:10`) |
+| `public_url` | `str` | `pumpum.domain.public_url()` (`GOALS_PUBLIC_URL` o `http://127.0.0.1:8787`) |
 | `pin_required` | `bool` | `settings.pin_enabled && settings.pin.len() > 0` (`main.blood:handle`, 247-252) |
 
 - `POST /api/system/autostart` - payload `{"enabled": <bool>}` (`AutostartPayload`, `main.blood:55`). Crea o deshabilita `Goals.vbs` en la carpeta Startup de Windows (`pumpum.domain.autostart_apply`, `domain.blood:1558`), actualiza `settings.autostart` y responde `AppData` (`main.blood:handle` 368-373).

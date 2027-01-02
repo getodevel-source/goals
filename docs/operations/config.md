@@ -20,29 +20,30 @@ Dos capas: variables de entorno y constantes de compilación que lee el código,
 
 | Variable | Default | Efecto | Quién la cambia | ¿Secreto? | Leída en |
 |---|---|---|---|---|---|
-| `GOALS_HOME` | Carpeta del ejecutable (`exe_dir()`) | Raíz de datos: `<home>/data/goals.json` (`data_file()`), `<home>/data/goals.export.json`, `<home>/data/updates/` | Manual (desarrollo: raíz del repo); el lanzador la usa para ubicar `goals.exe` y `GoalsApp.exe` | no | `domain.blood:data_home`, `desktop/goals_launcher.blood:app_dir` |
+| `GOALS_HOME` | Carpeta del ejecutable (`exe_dir()`) | Raíz de datos: `<home>/data/goals.json` (`data_file()`), `<home>/data/goals.export.json`, `<home>/data/updates/` | Manual (desarrollo: raíz del repo); el lanzador usa `GOALS_INSTALL_DIR` o su propia carpeta para ubicar `goals.exe` y `GoalsApp.exe` | no | `domain.blood:data_home`, `desktop/goals_launcher.blood:app_dir` |
+| `GOALS_INSTALL_DIR` | carpeta del propio lanzador | Carpeta donde GoalsDesktop.exe busca GoalsApp.exe, goals.exe y pi/goals.exe | Manual / pruebas | no | `desktop/goals_launcher.blood:app_dir` |
 | `GOALS_EXE` | `${exe_dir()}/goals.exe` | Ruta que escribe en `Goals.vbs` de la carpeta Startup de Windows | Manual | no | `domain.blood:autostart_apply` |
-| `GOALS_PUBLIC_URL` | `https://geto-1.taile47ce8.ts.net:8444` | URL pública que muestra Configuración (tarjeta API por Tailscale) | Manual | no | `domain.blood:public_url` |
+| `GOALS_PUBLIC_URL` | `http://127.0.0.1:8787` | URL pública que muestra Configuración (tarjeta API por Tailscale) | Manual | no | `domain.blood:public_url` |
 | `GOALS_LAUNCHER_DRY` | ausente | Si está definida y distinta de `0`, el lanzador no lanza procesos: imprime el plan por stdout y sale con 0 | Pruebas manuales (`README.md`) | no | `desktop/goals_launcher.blood:is_dry` |
 | `GOALS_PORA_SCREEN` | ausente | Pantalla inicial de la app: `hoy`, `metas`, `calendario`, `habitos`, `reset`, `vision`, `money`, `health`, `config`, `notifs`; cualquier otro valor (o ausencia) abre Hoy | Pruebas manuales y renders headless | no | `app/main.blood:main` |
 | `GOALS_PORA_DARK` | ausente | Si está definida (cualquier valor), la app arranca con tema oscuro | Pruebas manuales y renders headless | no | `app/main.blood:main` |
-| `APPDATA` | `C:/Users/juans/AppData/Roaming` | Carpeta base de `Goals.vbs` para el inicio automático | Windows | no | `domain.blood:autostart_apply` |
+| `APPDATA` | sin default (si falta, autostart falla) | Carpeta base de `Goals.vbs` para el inicio automático | Windows | no | `domain.blood:autostart_apply` |
 | `LOCALAPPDATA`, `Path` | — | La herramienta de release antepone `%LOCALAPPDATA%\Programs\LLVM\bin` y `%LOCALAPPDATA%\Programs\Blood\bin` al `Path` de los procesos hijos y busca ahí `blood.exe` | `tools/release.blood`; manualmente en la sesión (`AGENTS.md`) | no | `tools/release.blood:path_prefix`, `child_env`, `run_blood` |
 
 ## Constantes de código
 
 | Constante | Valor | Efecto | Leída en |
 |---|---|---|---|
-| `PORT` | `8787` | Puerto HTTP del servidor (`http.serve_with(PORT, …, addr: http.ANY_ADDR)`); también en `/api/system` (`SystemInfo.port`) y en el lanzador (`SERVER_PORT`, `HEALTH_URL`) | `main.blood:9`, `main.blood:main`; `desktop/goals_launcher.blood` |
-| `PUBLIC_URL` | `https://geto-1.taile47ce8.ts.net:8444` | URL pública que informa `/api/system` (`SystemInfo.public_url`) | `main.blood:10` |
-| `APP_VERSION` | `"0.5.3"` | Versión que usan la app, `/api/system` (`SystemInfo.version`), `check_update()` y la herramienta de release (nombre del stage, zip y `VERSION`) | `domain.blood:APP_VERSION`; `main.blood:system_info`; `tools/release.blood:main` |
+| `PORT` | `8787` | Puerto HTTP del servidor (`http.serve_with(PORT, …)` en loopback o `ANY_ADDR` según `GOALS_BIND`); también en `/api/system` (`SystemInfo.port`) y en el lanzador (`SERVER_PORT`, `HEALTH_URL`) | `main.blood:9`, `main.blood:main`; `desktop/goals_launcher.blood` |
+| `GOALS_BIND` | loopback | `any`/`0.0.0.0`/`1` expone la API en todas las interfaces; cualquier otro valor mantiene loopback | `main.blood:main` |
+| `APP_VERSION` | `"0.6.0"` | Versión que usan la app, `/api/system` (`SystemInfo.version`), `check_update()` y la herramienta de release (nombre del stage, zip y `VERSION`) | `domain.blood:APP_VERSION`; `main.blood:system_info`; `tools/release.blood:main` |
 | `UPDATE_REPO` | `getodevel-source/goals` | Repo GitHub del que se consulta la última release y se descargan zip y `SHA256SUMS.txt` | `domain.blood:UPDATE_REPO`, `gh_latest_tag`, `check_update` |
 | `Ticker` `tick_ms` | `15_000` | Cada 15 s corre `Ticker.tick()` → `domain.blood:check_due` (recordatorios y toasts) | `main.blood:main`, `main.blood:tick` |
 | `ACCENTS` | `["violet", "lilac", "gold", "green", "rose"]` | Acentos ofrecidos por los swatches de Configuración | `domain.blood:ACCENTS`, `accent_key` |
 | Ventana de la app | `1440×988` | Tamaño inicial de la ventana nativa (`ui.app.WindowSpec`) | `app/main.blood:app_shell` |
 | `Screenshots` | `1440×988 @2x` | Resolución de los renders headless de `app/screenshots/` | `app/main.blood:app_shell`, `--headless-render` |
 
-> Inferred: `APP_VERSION` (`domain.blood`) y `version` (`package.blood`) se mantienen a mano; la herramienta de release usa `APP_VERSION` y no valida que coincidan.
+> `release.exe` valida que `APP_VERSION` (`domain.blood`) y `version` (`package.blood`) coincidan antes de compilar.
 
 ## Ajustes persistidos (`AppData.settings`)
 
