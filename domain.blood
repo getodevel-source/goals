@@ -1662,7 +1662,7 @@ pub fn signed_comma1(v: f64) -> str {
 // ---------------- ajustes, respaldo y acento (pantalla Configuración) ----------------
 
 /// Versión visible en Configuración (la misma que reporta /api/system).
-pub const APP_VERSION: str = "0.5.0"
+pub const APP_VERSION: str = "0.5.1"
 
 /// URL pública de Tailscale con la que se accede desde el celular.
 pub fn public_url() -> str needs { std.sys.Env } {
@@ -1929,21 +1929,70 @@ pub fn expected_sha_for(sums: str, filename: str) -> str {
     ""
 }
 
-/// Nombre de proceso que Windows usa para un ejecutable ("GoalsApp.exe" → "GoalsApp").
-pub fn process_name_of(exe: str) -> str {
-    if exe.ends_with(".exe") || exe.ends_with(".EXE") { exe[0..exe.len() - 4u64].clone() } else { exe.clone() }
-}
-
-/// Script PowerShell inline que aplica una actualización ya extraída: espera a que el
-/// proceso `exe` termine, lo cierra si sigue vivo, copia los archivos de `source` sobre la
-/// carpeta `dest` y relanza la app. Va por `powershell.exe -Command`, sin escribir ningún
-/// .ps1 en disco; sólo usa comillas simples (escapadas) para que `-Command` no las cambie.
+/// Script PowerShell inline que aplica una actualización ya extraída: cierra app y API,
+/// copia cada archivo con reintentos (incluido `api/goals.exe` → `goals.exe`), limpia
+/// `api/` y relanza los procesos. Va por `powershell.exe -Command`, sin .ps1 en disco y
+/// sólo con comillas simples (escapadas) para que `-Command` no las cambie.
 pub fn update_apply_script(source: str, dest: str, exe: str) -> str {
     let src = ps_single_quote(source)
     let dst = ps_single_quote(dest)
-    let name = ps_single_quote(process_name_of(exe))
     let target = ps_single_quote(exe)
-    "$$ErrorActionPreference = 'SilentlyContinue'; for ($$i = 0; $$i -lt 10; $$i++) { if (-not (Get-Process -Name '${name}')) { break }; Start-Sleep -Milliseconds 100 }; Get-Process -Name '${name}' | Stop-Process -Force; Start-Sleep -Milliseconds 900; Copy-Item -Recurse -Force -Path (Join-Path '${src}' '*') -Destination '${dst}'; Start-Process -FilePath (Join-Path '${dst}' '${target}') -WorkingDirectory '${dst}' -WindowStyle Hidden"
+    "$$ErrorActionPreference = 'SilentlyContinue'; $$src = '${src}'; $$dst = '${dst}'; $$target = '${target}'; $$logDir = Join-Path $$dst 'data'; New-Item -ItemType Directory -Force -Path $$logDir | Out-Null; $$log = Join-Path $$logDir 'update-apply.log'; function WriteLog($$m) { Add-Content -Path $$log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $$m) }; WriteLog ('start ' + $$target); $$appWas = [bool](Get-Process -Name 'GoalsApp' -ErrorAction SilentlyContinue); Start-Sleep -Milliseconds 200; Get-Process -Name 'GoalsApp' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process -Name 'goals' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 700; function CopyRetry($$from, $$to) { for ($$n = 0; $$n -lt 30; $$n++) { try { Copy-Item -Force -Path $$from -Destination $$to -ErrorAction Stop; return $$true } catch { Start-Sleep -Milliseconds 200 } }; return $$false }; $$assets = Join-Path $$src 'assets'; if (Test-Path $$assets) { Get-ChildItem -Path $$assets -Recurse -File | ForEach-Object { $$rel = $$_.FullName.Substring($$assets.Length).TrimStart([char]92); $$to = Join-Path (Join-Path $$dst 'assets') $$rel; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $$to) | Out-Null; if (-not (CopyRetry $$_.FullName $$to)) { WriteLog ('fail ' + $$to) } } }; Get-ChildItem -Path $$src -File | ForEach-Object { if ($$_.Name -ne 'Goals.zip' -and $$_.Name -ne 'SHA256SUMS.txt') { $$to = Join-Path $$dst $$_.Name; if (-not (CopyRetry $$_.FullName $$to)) { WriteLog ('fail ' + $$to) } } }; $$apiExe = Join-Path (Join-Path $$src 'api') 'goals.exe'; if (Test-Path $$apiExe) { $$to = Join-Path $$dst 'goals.exe'; if (CopyRetry $$apiExe $$to) { Remove-Item -Recurse -Force (Join-Path $$dst 'api') -ErrorAction SilentlyContinue } else { WriteLog ('fail ' + $$to) } }; WriteLog 'copy done'; $$server = Join-Path $$dst 'goals.exe'; $$app = Join-Path $$dst 'GoalsApp.exe'; if ($$target -eq 'goals.exe') { if (Test-Path $$server) { Start-Process -FilePath $$server -WorkingDirectory $$dst -WindowStyle Hidden }; if ($$appWas -and (Test-Path $$app)) { Start-Process -FilePath $$app -WorkingDirectory $$dst -WindowStyle Hidden } } else { if (Test-Path $$server) { Start-Process -FilePath $$server -WorkingDirectory $$dst -WindowStyle Hidden }; if (Test-Path $$app) { Start-Process -FilePath $$app -WorkingDirectory $$dst -WindowStyle Hidden } }; WriteLog 'done'"
+}
+
+/// Script de migración del layout transitorio `api/goals.exe` → `goals.exe` (para updates
+/// instalados por el actualizador viejo, que no podía pisar `goals.exe` en ejecución).
+pub fn api_migration_script(home: str) -> str {
+    let dst = ps_single_quote(home)
+    let api = ps_single_quote("${home}/api/goals.exe")
+    let exe = ps_single_quote("${home}/goals.exe")
+    "$$ErrorActionPreference = 'SilentlyContinue'; Get-Process -Name 'goals' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; try { Copy-Item -Force -Path '${api}' -Destination '${exe}' -ErrorAction Stop; Remove-Item -Recurse -Force (Join-Path '${dst}' 'api') -ErrorAction SilentlyContinue } catch { exit 1 }"
+}
+
+/// Lanza un ejecutable oculto y desacoplado (sin job object del proceso actual).
+priv fn start_hidden(program: str, cwd: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.Command { program: program.clone(), args: [], cwd: cwd.clone(), env: .None, stdout: .Null, stderr: .Null, timeout_ns: 0, raw_win_args: .None }
+    match (try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })) {
+        .Ok(child) => match std.sys.IoChild.detach(move child) {
+            std.Result.Ok { value } => {
+                let _ = value
+                true
+            },
+            std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
+                std.sys.IoChild.abort(move leftover)
+                let _ = error
+                false
+            },
+        },
+        .Err(_) => false,
+    }
+}
+
+/// Si existe `<home>/api/goals.exe` (release nueva extraída por un updater viejo), reemplaza
+/// `goals.exe` por la versión nueva, limpia `api/` y reinicia la API. Devuelve true si migró.
+pub fn migrate_api_layout(home: str) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    let api = "${home}/api/goals.exe"
+    if !(std.sys.Fs.exists(api) ?? false) { return false }
+    let cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", api_migration_script(home)],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 20_000_000_000,
+        raw_win_args: .None,
+    }
+    let ok = match (try std.sys.Process.run_status(cmd)) {
+        .Ok(o) => o.status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+    if !ok {
+        let _ = std.sys.Stdio.eprintln("goals_app: no se pudo migrar api/goals.exe")
+        return false
+    }
+    let _ = start_hidden("${home}/goals.exe", home)
+    true
 }
 
 /// Devuelve el tag de la última release usando el redirect de github.com (sin API, sin rate limit).
@@ -2002,6 +2051,12 @@ pub fn install_update_restarting(exe: str) -> UpdateInfo needs { std.sys.Process
         return info
     }
     let dir = "${data_home()}/data/updates/${info.latest}"
+    if std.sys.Fs.exists(dir) ?? false {
+        let _ = match (try std.sys.Fs.remove_tree(dir)) {
+            .Ok(_) => (),
+            .Err(_) => (),
+        }
+    }
     let dir_ok = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => { let _ = std.sys.Stdio.eprintln("goals: no se pudo crear la carpeta de actualización"); false } }
     if !dir_ok {
         return UpdateInfo { current: info.current, latest: info.latest, available: true, url: info.url, notes: info.notes, error: "No se pudo preparar la carpeta de la actualización." }

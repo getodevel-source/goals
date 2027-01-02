@@ -109,7 +109,21 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let dir = app_dir()
         let server_exe = "${dir}/${SERVER_EXE}"
+        let api_exe = "${dir}/api/${SERVER_EXE}"
         let app_exe = "${dir}/${APP_EXE}"
+        // Release con layout `api/goals.exe`: copiarlo a la raíz la primera vez.
+        if !(std.sys.Fs.exists(server_exe) ?? false) && (std.sys.Fs.exists(api_exe) ?? false) {
+            let copied = match (try std.sys.Fs.copy_file(api_exe, server_exe)) {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
+            if copied {
+                let _ = match (try std.sys.Fs.remove_tree("${dir}/api")) {
+                    .Ok(_) => (),
+                    .Err(_) => (),
+                }
+            }
+        }
         // La app nativa es el destino del lanzador: sin ella no hay nada que abrir.
         if !(std.sys.Fs.exists(app_exe) ?? false) {
             return fail_exit("no se encontró ${app_exe}. Compilá con: blood build pumpum.app.main -o .\\${APP_EXE}")

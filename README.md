@@ -2,13 +2,13 @@
 
 Planner personal de escritorio para Windows, escrito 100% en [Blood](https://github.com/anomalyco/blood). Tres ejecutables nativos, sin runtime, sin Electron/Node y sin frontend web. Los datos viven en un JSON local.
 
-> v0.5.0 · Windows 10/11 x86-64 · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
+> v0.5.1 · Windows 10/11 x86-64 · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
 
 ## Blood vs una app TypeScript/Electron
 
 Goals es también una medición concreta de Blood contra el stack típico de una app de escritorio en TypeScript (Electron + React/Vite o similar).
 
-Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.5.0, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
+Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.5.1, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
 
 | Métrica | Goals (Blood) | App TypeScript/Electron típica |
 |---|---|---|
@@ -81,7 +81,7 @@ docs/               Arquitectura, features, operaciones y seguridad
 
 ## Instalar
 
-1. Descargar [`Goals-0.5.0-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo.
+1. Descargar [`Goals-0.5.1-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo.
 2. Abrir `GoalsDesktop.exe`. No requiere navegador, Node ni runtime.
 3. Opcional: acceso directo en el escritorio apuntando a `GoalsDesktop.exe`.
 
@@ -103,7 +103,7 @@ blood build pumpum.release.main -o .\release.exe          # herramienta de relea
 ```
 
 - Puerto `8787`. Si `goals.exe` está corriendo, Windows no deja sobrescribirlo: cerralo antes de rebuildear.
-- Release: `.\release.exe` corre check/lint/test, compila los tres exes en `dist/Goals-<ver>/`, copia `README.md`, `assets/fonts/`, escribe `VERSION`, arma el zip (incluye `assets/`) y `dist/SHA256SUMS.txt`.
+- Release: `.\release.exe` corre check/lint/test, compila los exes en `dist/Goals-<ver>/` (`goals.exe` va en `api/`, la app y el lanzador en la raíz), copia `README.md`, `assets/fonts/`, escribe `VERSION`, arma el zip (incluye `assets/` y `api/`) y `dist/SHA256SUMS.txt`.
 - Renders headless: con `GOALS_HOME` apuntando a una carpeta temporal sin `data/goals.json` (para usar `seed_data()`), `GOALS_PORA_SCREEN=<hoy|metas|calendario|habitos|reset|vision|money|health|config|notifs>` (y `GOALS_PORA_DARK=1` opcional) + `.\GoalsApp.exe --headless-render app\screenshots\hoy.png --frames 2`. No corre recordatorios ni persiste.
 - Variables de entorno y API completa: [docs/operations/config.md](docs/operations/config.md) y [docs/api/http-api.md](docs/api/http-api.md).
 

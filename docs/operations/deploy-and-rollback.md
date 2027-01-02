@@ -23,8 +23,8 @@ Goals no tiene servidor central ni CI: cada instalación es local y las releases
 ## Deploy (publicar una release)
 
 1. Actualizar la versión en los dos lugares que el repo mantiene sincronizados a mano:
-   - `domain.blood` (`pub const APP_VERSION: str = "0.5.0"`)
-   - `package.blood` (`version: "0.5.0"`)
+   - `domain.blood` (`pub const APP_VERSION: str = "0.5.1"`)
+   - `package.blood` (`version: "0.5.1"`)
 2. Correr la herramienta de release (`tools/release.blood`):
    ```powershell
    blood build pumpum.release.main -o .\release.exe
@@ -32,10 +32,10 @@ Goals no tiene servidor central ni CI: cada instalación es local y las releases
    ```
    La herramienta (`tools/release.blood:main`):
    - Toma la versión de `pumpum.domain.APP_VERSION` y rehace de cero el staging `dist/Goals-<ver>/`.
-   - Con `--skip-build` copia los exes ya compilados de la raíz; si no, antepone LLVM y Blood al `Path` de los hijos (`path_prefix`, `child_env`), corre `blood check`, `blood lint` y `blood test` (aborta si cualquiera falla) y compila `goals.exe` (`pumpum.main`), `GoalsApp.exe` (`pumpum.app.main`) y `GoalsDesktop.exe` (`pumpum.launcher.main`) directo en el staging.
+   - Con `--skip-build` copia los exes ya compilados de la raíz; si no, antepone LLVM y Blood al `Path` de los hijos (`path_prefix`, `child_env`), corre `blood check`, `blood lint` y `blood test` (aborta si cualquiera falla) y compila `GoalsApp.exe` (`pumpum.app.main`) y `GoalsDesktop.exe` (`pumpum.launcher.main`) en la raíz del staging y `goals.exe` (`pumpum.main`) en `api/goals.exe` (layout compatible con el updater viejo, que no podía pisar `goals.exe` en ejecución).
    - Copia `README.md`, `assets/fonts/` (Fraunces TTF + itálica + OFL) y escribe `VERSION` con la versión.
    - Con `--no-zip` termina acá.
-   - Comprime `dist/Goals-<ver>-windows-x86_64.zip` con `tar.exe` (contenido: los tres exes, `README.md`, `VERSION` y `assets/`) y escribe `dist/SHA256SUMS.txt` con el SHA-256 en minúsculas del zip.
+   - Comprime `dist/Goals-<ver>-windows-x86_64.zip` con `tar.exe` (contenido: `GoalsApp.exe`, `GoalsDesktop.exe`, `api/goals.exe`, `README.md`, `VERSION` y `assets/`) y escribe `dist/SHA256SUMS.txt` con el SHA-256 en minúsculas del zip.
 3. Publicar: commit + tag `vX.Y.Z` + `gh release create vX.Y.Z dist/Goals-X.Y.Z-windows-x86_64.zip dist/SHA256SUMS.txt --title "Goals vX.Y.Z" --notes "..."` (`AGENTS.md`, `README.md`).
 
 El tag debe ser `v<version>`: `check_update()` deriva la URL del zip como `https://github.com/<repo>/releases/download/v<latest>/Goals-<latest>-windows-x86_64.zip` y de `SHA256SUMS.txt` (`domain.blood:update_zip_url`, `update_sums_url`).
@@ -61,9 +61,10 @@ sequenceDiagram
     Dom->>PS: spawn detached con update_apply_script(source, dest, "GoalsApp.exe")
     Dom-->>App: 200 UpdateInfo {available:false, error:""}
     App->>App: cmds.quit() (la app se cierra)
-    PS->>PS: espera a que el proceso termine, lo mata si sigue vivo
-    PS->>PS: Copy-Item -Recurse -Force <source>/* <dest>
-    PS->>App: Start-Process GoalsApp.exe oculto
+    PS->>PS: cierra GoalsApp y goals, espera 700 ms
+    PS->>PS: copia archivo por archivo con reintentos (assets, exes, README, VERSION)
+    PS->>PS: copia api/goals.exe → goals.exe y limpia api/
+    PS->>App: Start-Process goals.exe y GoalsApp.exe ocultos
 ```
 
 Referencias del flujo:
@@ -71,7 +72,8 @@ Referencias del flujo:
 - `gh_latest_tag()` (`domain.blood`) usa `curl.exe -fsSL --max-time 20 -H "Cache-Control: no-cache" -o NUL -w "%{url_effective}"` contra `https://github.com/<repo>/releases/latest`, sin API de GitHub.
 - `check_update()` (`domain.blood:1784`) compara `latest != APP_VERSION`; si falla devuelve `available:false` con `error: "No se pudo consultar GitHub (revisá la conexión)."`.
 - `install_update_restarting(exe)` (`domain.blood:1810`): descarga zip y `SHA256SUMS.txt` a `${data_home()}/data/updates/<latest>/`; valida que `expected_sha_for()` encuentre el hash de 64 hex del asset `Goals-<latest>-windows-x86_64.zip` y que coincida con `sha256_file()`; extrae con `tar.exe -xf`; genera el aplicador con `update_apply_script(source, dest, exe)` y lo lanza detached con `powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command …`.
-- `update_apply_script()` (`domain.blood:1752`): script inline (sin `.ps1` en disco) que espera hasta 10 × 100 ms a que el proceso termine, lo mata con `Stop-Process -Force`, duerme 900 ms, copia `<source>/*` sobre `<dest>` y relanza el ejecutable oculto en `<dest>`.
+- `update_apply_script()` (`domain.blood`): script inline (sin `.ps1` en disco) que cierra `GoalsApp` y `goals`, copia cada archivo con `CopyRetry` (hasta 30 reintentos de 200 ms) para no abortar si un archivo sigue bloqueado, copia `api/goals.exe` sobre `goals.exe`, limpia `api/`, registra en `<dest>/data/update-apply.log` y relanza la API y la app (o sólo la API si el target es `goals.exe`).
+- `api_migration_script()` / `migrate_api_layout()` (`domain.blood`): al arrancar la app, si existe `<home>/api/goals.exe` (release instalada por el updater v0.4.2, que no podía reemplazar `goals.exe` bloqueado), detiene la API, copia el exe nuevo a `goals.exe`, limpia `api/` y reinicia la API. El lanzador también copia `api/goals.exe` a la raíz en instalaciones manuales limpias.
 - Los datos sobreviven: el aplicador no toca `<dest>/data/`, y el zip no incluye `data/`.
 
 ## Verificar tras un deploy

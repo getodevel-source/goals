@@ -5095,6 +5095,10 @@ pub fn main() -> u8 {
         let loaded = if headless && !(std.sys.Fs.exists(pumpum.domain.data_file()) ?? false) { (pumpum.domain.seed_data(), false) } else { load_data() }
         let data = loaded.0
         let load_err = loaded.1
+        // Release nueva instalada por el updater viejo: migrar api/goals.exe → goals.exe.
+        if !headless {
+            let _ = pumpum.domain.migrate_api_layout(pumpum.domain.data_home())
+        }
         // recordatorios al cargar: check_due + persistencia + toast si hay novedades
         if !headless {
             let (due_today, due_hm) = pumpum.domain.local_today_hm()

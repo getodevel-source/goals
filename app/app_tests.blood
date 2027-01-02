@@ -852,37 +852,44 @@ test "actualizador: comparación de versiones, URLs de release y parseo de SHA25
 }
 
 test "actualizador: el aplicador inline no escribe .ps1 y reinicia el ejecutable correcto" {
-    // nombre de proceso de Windows: sin extensión .exe
-    assert pumpum.domain.process_name_of("GoalsApp.exe") == "GoalsApp"
-    assert pumpum.domain.process_name_of("goals.exe") == "goals"
-    assert pumpum.domain.process_name_of("GoalsDesktop.EXE") == "GoalsDesktop"
-    assert pumpum.domain.process_name_of("binario") == "binario"
-
     let script = pumpum.domain.update_apply_script("C:/Goals/data/updates/0.3.3", "C:/Goals", "GoalsApp.exe")
-    // espera a que el proceso termine y, si sigue vivo, lo cierra
+    // cierra la app y la API para liberar los exes antes de copiar
     assert script.contains("Get-Process -Name 'GoalsApp'")
+    assert script.contains("Get-Process -Name 'goals'")
     assert script.contains("Stop-Process -Force")
     assert script.contains("Start-Sleep -Milliseconds")
-    // copia los archivos extraídos sobre la carpeta de instalación
-    assert script.contains("Copy-Item -Recurse -Force -Path (Join-Path 'C:/Goals/data/updates/0.3.3' '*')")
-    assert script.contains("-Destination 'C:/Goals'")
-    // relanza la app desde la carpeta de instalación
-    assert script.contains("Start-Process -FilePath (Join-Path 'C:/Goals' 'GoalsApp.exe')")
-    assert script.contains("-WorkingDirectory 'C:/Goals'")
+    // copia archivo por archivo con reintentos (no se corta si uno está bloqueado)
+    assert script.contains("function CopyRetry")
+    assert script.contains("Copy-Item -Force -Path $$from -Destination $$to -ErrorAction Stop")
+    assert script.contains("TrimStart([char]92)")
+    assert script.contains("Join-Path (Join-Path $$src 'api') 'goals.exe'")
+    assert script.contains("Join-Path $$dst 'GoalsApp.exe'")
+    assert script.contains("Join-Path $$dst 'goals.exe'")
+    assert script.contains("update-apply.log")
+    // relanza la app y la API desde la carpeta de instalación
+    assert script.contains("-WorkingDirectory $$dst")
     assert script.contains("-WindowStyle Hidden")
     // sin archivos .ps1 ni comillas dobles que `-Command` reinterpretaría
     assert !script.contains(".ps1")
     assert !script.contains("\"")
 
-    // el servidor JSON se aplica con el mismo script pero reiniciando goals.exe
+    // el servidor JSON usa el mismo script pero reinicia goals.exe
     let srv = pumpum.domain.update_apply_script("C:/Goals/data/updates/0.3.3", "C:/Goals", "goals.exe")
+    assert srv.contains("$$target -eq 'goals.exe'")
     assert srv.contains("Get-Process -Name 'goals'")
-    assert srv.contains("Start-Process -FilePath (Join-Path 'C:/Goals' 'goals.exe')")
-    assert !srv.contains("GoalsApp")
 
     // las comillas simples de una ruta se escapan para PowerShell
     let q = pumpum.domain.update_apply_script("C:/O'Brien/updates", "C:/Goals", "goals.exe")
     assert q.contains("'C:/O''Brien/updates'")
+
+    // migración del layout transitorio api/goals.exe → goals.exe
+    let mig = pumpum.domain.api_migration_script("C:/Goals")
+    assert mig.contains("Copy-Item -Force -Path 'C:/Goals/api/goals.exe' -Destination 'C:/Goals/goals.exe'")
+    assert mig.contains("Remove-Item -Recurse -Force")
+    assert mig.contains("Get-Process -Name 'goals'")
+    assert !mig.contains("Start-Process")
+    assert !mig.contains(".ps1")
+    assert !mig.contains("\"")
 }
 
 /// Model mínimo para probar `on` sin abrir ventana.

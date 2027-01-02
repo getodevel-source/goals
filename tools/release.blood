@@ -175,17 +175,22 @@ pub fn main() -> u8 {
             .Ok(_) => {},
             .Err(_) => return fail_exit("no se pudo crear ${stage}"),
         }
+        let api_dir = "${stage}/api"
+        match (try std.sys.Fs.make_dir_all(api_dir)) {
+            .Ok(_) => {},
+            .Err(_) => return fail_exit("no se pudo crear ${api_dir}"),
+        }
 
         if skip_build {
             out_line("-- sin checks ni builds (--skip-build): se copian los exes de la raíz")
-            if !copy_into("${root}/${SERVER_EXE}", "${stage}/${SERVER_EXE}") { return 1u8 }
+            if !copy_into("${root}/${SERVER_EXE}", "${api_dir}/${SERVER_EXE}") { return 1u8 }
             if !copy_into("${root}/${APP_EXE}", "${stage}/${APP_EXE}") { return 1u8 }
             if !copy_into("${root}/${LAUNCHER_EXE}", "${stage}/${LAUNCHER_EXE}") { return 1u8 }
         } else {
             if !blood_step("blood check", ["check"], root, env) { return 1u8 }
             if !blood_step("blood lint", ["lint"], root, env) { return 1u8 }
             if !blood_step("blood test", ["test"], root, env) { return 1u8 }
-            if !blood_step("build ${SERVER_EXE}", ["build", "pumpum.main", "-o", "${stage}/${SERVER_EXE}"], root, env) { return 1u8 }
+            if !blood_step("build ${SERVER_EXE}", ["build", "pumpum.main", "-o", "${api_dir}/${SERVER_EXE}"], root, env) { return 1u8 }
             if !blood_step("build ${APP_EXE}", ["build", "pumpum.app.main", "-o", "${stage}/${APP_EXE}"], root, env) { return 1u8 }
             if !blood_step("build ${LAUNCHER_EXE}", ["build", "pumpum.launcher.main", "-o", "${stage}/${LAUNCHER_EXE}"], root, env) { return 1u8 }
         }
@@ -223,7 +228,7 @@ pub fn main() -> u8 {
             }
         }
         out_line("-- zip ${zip_name}")
-        let tar_args: Vec<str> = ["-a", "-c", "-f", "${zip_name}", "-C", "${stage_name}", SERVER_EXE, APP_EXE, LAUNCHER_EXE, "README.md", "VERSION", "assets"]
+        let tar_args: Vec<str> = ["-a", "-c", "-f", "${zip_name}", "-C", "${stage_name}", APP_EXE, LAUNCHER_EXE, "api", "README.md", "VERSION", "assets"]
         if !run_program("tar.exe", tar_args, dist, env) {
             return fail_exit("no se pudo armar ${zip}")
         }
