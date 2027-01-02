@@ -2,13 +2,13 @@
 
 Planner personal de escritorio para Windows, escrito 100% en [Blood](https://github.com/anomalyco/blood). Tres ejecutables nativos, sin runtime, sin Electron/Node y sin frontend web. Los datos viven en un JSON local.
 
-> v0.5.2 · Windows 10/11 x86-64 · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
+> v0.5.3 · Windows 10/11 x86-64 · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
 
 ## Blood vs una app TypeScript/Electron
 
 Goals es también una medición concreta de Blood contra el stack típico de una app de escritorio en TypeScript (Electron + React/Vite o similar).
 
-Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.5.2, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
+Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.5.3, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
 
 | Métrica | Goals (Blood) | App TypeScript/Electron típica |
 |---|---|---|
@@ -81,7 +81,7 @@ docs/               Arquitectura, features, operaciones y seguridad
 
 ## Instalar
 
-1. Descargar [`Goals-0.5.2-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo.
+1. Descargar [`Goals-0.5.3-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo.
 2. Abrir `GoalsDesktop.exe`. No requiere navegador, Node ni runtime.
 3. Opcional: acceso directo en el escritorio apuntando a `GoalsDesktop.exe`.
 

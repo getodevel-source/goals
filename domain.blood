@@ -1662,7 +1662,7 @@ pub fn signed_comma1(v: f64) -> str {
 // ---------------- ajustes, respaldo y acento (pantalla Configuración) ----------------
 
 /// Versión visible en Configuración (la misma que reporta /api/system).
-pub const APP_VERSION: str = "0.5.2"
+pub const APP_VERSION: str = "0.5.3"
 
 /// URL pública de Tailscale con la que se accede desde el celular.
 pub fn public_url() -> str needs { std.sys.Env } {
