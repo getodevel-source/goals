@@ -5194,8 +5194,20 @@ pub fn main() -> u8 {
         defer r.close()
         register_fonts(mut r)
         let alive = true
+        let first = true
         while alive {
             alive = r.next(mut model, app_shell, app_draw, app_update)
+            // Si el updater viejo (v0.4.2) lanzó la app con -WindowStyle Hidden, Win32 ignora
+            // el primer ShowWindow por STARTUPINFO; un segundo set_visible la muestra igual.
+            if first {
+                first = false
+                if !headless {
+                    let h = r.window_handle(ui.app.MAIN)
+                    if h != 0u64 {
+                        let _ = ui.WindowHost.set_visible(h, 1u64)
+                    }
+                }
+            }
         }
         if r.open_error_count() > 0u64 && !r.is_open(ui.app.MAIN) { return 2u8 }
         0u8
