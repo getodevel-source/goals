@@ -241,6 +241,7 @@ pub fn main() -> u8 {
         if !copy_into("${root}/assets/fonts/Fraunces.ttf", "${fonts_dir}/Fraunces.ttf") { return 1u8 }
         if !copy_into("${root}/assets/fonts/Fraunces-Italic.ttf", "${fonts_dir}/Fraunces-Italic.ttf") { return 1u8 }
         if !copy_into("${root}/assets/fonts/OFL.txt", "${fonts_dir}/OFL.txt") { return 1u8 }
+        if !copy_into("${root}/assets/logo-128.rgba", "${stage}/assets/logo-128.rgba") { return 1u8 }
         match (try std.sys.Fs.write_atomic("${stage}/VERSION", std.bytes.of_str(version))) {
             .Ok(_) => {},
             .Err(_) => return fail_exit("no se pudo escribir VERSION"),

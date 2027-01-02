@@ -2,7 +2,7 @@
 
 Planner personal de escritorio para Windows, escrito 100% en [Blood](https://github.com/anomalyco/blood). Tres ejecutables nativos, sin runtime, sin Electron/Node y sin frontend web. Los datos viven en un JSON local.
 
-> v0.6.0 · Windows 10/11 x86-64 · [MIT License](LICENSE) · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
+> v0.7.0 · Windows 10/11 x86-64 · [MIT License](LICENSE) · repo público: [getodevel-source/goals](https://github.com/getodevel-source/goals)
 
 | Hoy (claro) | Hoy (oscuro) |
 |---|---|
@@ -19,21 +19,21 @@ Planner personal de escritorio para Windows, escrito 100% en [Blood](https://git
 - **Money**: ingresos, gastos y ahorro del mes con comparativa contra el mes anterior, movimientos por fecha, filtros, categorías con porcentaje, meta de ahorro.
 - **Health**: registro diario de agua, sueño, ánimo, peso y nota; historial de fechas, gráfico semanal de sueño y validación.
 - **Notificaciones**: bandeja agrupada por día, filtros, leídas/no leídas, borrado, recordatorios configurables (hora diaria, anticipación) y prueba de toast.
-- **Configuración**: perfil y palabra del año, tema claro/oscuro persistido, acento, inicio con Windows, PIN de API, estado real de Tailscale, respaldo/importación con copia previa, actualizador interno y diagnóstico copiable.
+- **Configuración**: perfil con foto (avatar recortado y guardado local) y palabra del año, tema claro/oscuro persistido, acento, inicio con Windows, PIN de API, estado real de Tailscale, respaldo/importación con copia previa, actualizador interno y diagnóstico copiable. El logo real de la app aparece en el sidebar, el onboarding y Acerca de.
 
 ## Blood vs una app TypeScript/Electron
 
-Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.6.0, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
+Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM, Windows 11 Pro, build 0.7.0, ventana 1440×988). Los de TypeScript/Electron son **rangos típicos de referencia**, no medidos acá; el único dato medido del lado JS es un `node.exe` pelado con un server HTTP trivial.
 
 | Métrica | Goals (Blood) | App TypeScript/Electron típica |
 |---|---|---|
-| Distribuible | **~3,6 MB** zip; **6,4 MB** los 3 exes | 80–200 MB (Chromium + Node + app) |
+| Distribuible | **~3,7 MB** zip; **6,4 MB** los 3 exes | 80–200 MB (Chromium + Node + app) |
 | Runtime | ninguno: binarios nativos | Node + Chromium embebidos |
 | Dependencias | 0 npm; 7 deps Blood (`http`, `ui`, `ui.app`, `poraui*`, `motion`) | `node_modules` de cientos de MB en desarrollo |
 | API local | `goals.exe` **1,9 MB**, **8,6 MB** RAM, arranque **~0,53 s**, respuesta **~0,6 ms** | `node.exe` solo: **90 MB** de binario, **54 MB** RAM, arranque **~0,12 s** (server HTTP trivial medido) |
 | UI | `GoalsApp.exe` **3,1 MB**, ventana en **~0,4 s** (API ya arriba), **~163 MB** RAM en reposo, **0% CPU** en reposo | Electron mínimo: 80–300 MB RAM, arranque 0,5–3 s |
 | Arranque completo | **~3,0 s** hasta ventana (medido); el lanzador suma ~1–2 s | 1–4 s típico |
-| Build | check ~7 s · lint ~5 s · test ~6 s · build app ~6 s (medido, ~10,3k líneas Blood) | `tsc`/Vite 1–5 s incremental; empaquetar Electron: 30 s–minutos |
+| Build | check ~7 s · lint ~5 s · test ~6 s · build app ~6 s (medido, ~10,5k líneas Blood) | `tsc`/Vite 1–5 s incremental; empaquetar Electron: 30 s–minutos |
 | Plataforma | Windows x64 | Windows, macOS y Linux |
 | Ecosistema | chico, pre-alpha | enorme |
 | Instalador / firma | no: zip + acceso directo | sí (`electron-builder`, firma, MSI/DMG) |
@@ -42,12 +42,12 @@ Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM,
 
 ## Dónde gana Blood (en este proyecto)
 
-- **Peso**: ~6,4 MB los tres ejecutables completos; ~3,6 MB el zip. Solo `node.exe` en esta máquina pesa 90 MB, 14 veces más, sin contar Chromium ni la app.
+- **Peso**: ~6,4 MB los tres ejecutables completos; ~3,7 MB el zip. Solo `node.exe` en esta máquina pesa 90 MB, 14 veces más, sin contar Chromium ni la app.
 - **Backend mínimo**: la API JSON completa entra en 1,9 MB de binario y 8,6 MB de RAM, contra 90 MB / 54 MB de un server Node trivial.
 - **Cero runtime y cero dependencias npm**: no hay `node_modules`, bundler, VM ni intérprete; un ejecutable por pieza.
 - **UI nativa**: `pkg/ui` dibuja con Win32 + Direct3D 12 + DirectWrite; PoraUI aporta componentes y tema claro/oscuro sin DOM ni CSS.
-- **Un solo lenguaje para todo**: app, API, dominio compartido, lanzador, tooling de release y tests son ~10,3k líneas de Blood en 7 archivos.
-- **Tooling integrado sin configuración**: `blood check`, `blood lint`, `blood test` y `blood build`; 30 tests en ~6 s y API local respondiendo en ~0,6 ms.
+- **Un solo lenguaje para todo**: app, API, dominio compartido, lanzador, tooling de release y tests son ~10,5k líneas de Blood en 7 archivos.
+- **Tooling integrado sin configuración**: `blood check`, `blood lint`, `blood test` y `blood build`; 31 tests en ~6 s y API local respondiendo en ~0,6 ms.
 - **Contratos explícitos**: ownership sin sintaxis de lifetimes, `needs { ... }` para servicios, `fails { ... }` para errores, `Option`/`Result` con `match` exhaustivo.
 
 ## Dónde pierde / deficiencias
@@ -58,8 +58,8 @@ Los números de Blood son **medidos en esta máquina** (Ryzen 5 7600, 15 GB RAM,
 - **Solo Windows**: usa Win32, Direct3D 12, DirectWrite, PowerShell/WinRT inline y `tar.exe`/`curl.exe`. No hay build macOS/Linux de esta app.
 - **Sin instalador ni firma de código**: se distribuye como zip + acceso directo manual; SmartScreen puede advertir. El actualizador es propio (zip + `SHA256SUMS.txt` + PowerShell inline).
 - **RAM y arranque de la UI**: `GoalsApp.exe` usa ~163 MB en reposo (similar a Electron, no es una ventaja) y el arranque completo tarda ~3 s porque el lanzador agrega ~1–2 s antes de arrancar la API. La API sola arranca en ~0,53 s y la ventana aparece en ~0,4 s.
-- **Toolchain**: check/lint/test/build tardan ~5–7 s cada uno para ~10,3k líneas; no es la inmediatez de un dev server TypeScript.
-- **Tests y CI**: 30 tests unitarios/de dominio, de la app y de `on` con validaciones/undo/confirmación, más renders headless claro/oscuro; workflow de CI en Windows (`.github/workflows/ci.yml`); sin pruebas E2E de puntero/teclado.
+- **Toolchain**: check/lint/test/build tardan ~5–7 s cada uno para ~10,5k líneas; no es la inmediatez de un dev server TypeScript.
+- **Tests y CI**: 31 tests unitarios/de dominio, de la app y de `on` con validaciones/undo/confirmación, más renders headless claro/oscuro; workflow de CI en Windows (`.github/workflows/ci.yml`); sin pruebas E2E de puntero/teclado.
 - **App y API escribiendo el JSON**: la API recarga `data/goals.json` en cada request/tick y persiste bajo mutex, así que no pisa cambios de la app con estado viejo. Si la app y la API mutan en el mismo instante, la app no relee el archivo y gana el último guardado; la API es para integraciones y Tailscale, la app es la UI principal.
 - **Límites conocidos de UI**: el idioma es sólo español (el selector es una etiqueta honesta de sólo lectura), Visión usa gradientes sin selector de imágenes, no hay i18n real ni búsqueda global, y el tamaño/posición de la ventana no se persiste (sí el tema oscuro en `data/ui_dark`). Las fuentes de display usan Fraunces TTF empaquetada en `assets/fonts/` con fallback a Georgia; el cuerpo sigue con la sans del sistema.
 
@@ -79,14 +79,15 @@ domain.blood        Dominio compartido: structs AppData, mutaciones puras, deriv
 main.blood          API JSON (pumpum.main): http.App + Ticker, 35 rutas /api/*, PIN, recarga en cada request
 app/main.blood      App nativa (pumpum.app): PoraUI sobre pkg/ui, tema Doop claro/oscuro,
                     CRUD completo, validaciones, toasts/undo/confirmación y animaciones
-app/app_tests.blood 18 tests de la app (dominio aplicado, `on`, validaciones, undo, tema)
+app/app_tests.blood 19 tests de la app (dominio aplicado, `on`, validaciones, undo, tema)
 main_tests.blood    12 tests de dominio/API (mutaciones, logros, recordatorios, helpers, demo)
 desktop/goals_launcher.blood  Lanzador (pumpum.launcher.main)
 tools/release.blood  Release Blood (pumpum.release.main): checks, builds, licencias, fuentes, zip, SHA256SUMS
 assets/fonts/       Fraunces TTF + itálica + licencia OFL
+assets/logo-128.rgba  Logo real de Goals (128×128 RGBA) embebido en la UI
 app/screenshots/    20 renders headless 1440×988@2x (10 pantallas claro/oscuro)
 licenses/           Licencias de terceros (PoraUI, Blood, Lucide, Fraunces)
-design/ brand/      Identidad y pantallas exportadas de Bleed
+design/ brand/      Identidad y pantallas exportadas de Bleed / Doop
 docs/               Arquitectura, features, operaciones y seguridad
 ```
 
@@ -98,7 +99,7 @@ docs/               Arquitectura, features, operaciones y seguridad
 
 ## Instalar
 
-1. Descargar [`Goals-0.6.0-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo en una carpeta escribible (por ejemplo `%LOCALAPPDATA%\Programs\Goals`; no en `Program Files`).
+1. Descargar [`Goals-0.7.0-windows-x86_64.zip`](https://github.com/getodevel-source/goals/releases/latest) y descomprimirlo en una carpeta escribible (por ejemplo `%LOCALAPPDATA%\Programs\Goals`; no en `Program Files`).
 2. Abrir `GoalsDesktop.exe`. No requiere navegador, Node ni runtime.
 3. Opcional: acceso directo en el escritorio apuntando a `GoalsDesktop.exe`.
 4. Si SmartScreen advierte (la release no está firmada), verificá el SHA-256 contra `SHA256SUMS.txt` antes de ejecutar.
@@ -112,7 +113,7 @@ $env:Path = "$env:LOCALAPPDATA\Programs\LLVM\bin;$env:LOCALAPPDATA\Programs\Bloo
 
 blood check                                    # typecheck / ownership
 blood lint                                     # 0 findings
-$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test   # 30 tests (12 root + 18 app)
+$env:BLOOD_NO_VERDICT_CACHE = '1'; blood test   # 31 tests (12 root + 19 app)
 
 blood build pumpum.main -o .\goals.exe                    # API JSON
 blood build pumpum.app.main -o .\GoalsApp.exe             # app nativa
@@ -139,7 +140,7 @@ Goals se publica bajo [MIT License](LICENSE). Las dependencias y recursos de ter
 
 ## Créditos
 
-- Diseño e identidad exportados de **[Bleed](https://bleed.run/)** (`design/`, `brand/`; tokens en `design/tokens/goals.tokens.json`).
+- Diseño e identidad exportados de **[Bleed](https://bleed.run/)** (`design/`, `brand/`; tokens en `design/tokens/goals.tokens.json`) y sistema de componentes en el canvas Doop *Goals — Planner Personal*.
 - Componentes **[PoraUI](https://github.com/Porabuild/PoraUI)** v0.4.0 sobre `pkg/ui` (Apache-2.0).
 - Iconos [Lucide](https://lucide.dev/) vía PoraUI (ISC).
 - Tipografía [Fraunces](https://github.com/undercasetype/Fraunces) (SIL OFL 1.1).

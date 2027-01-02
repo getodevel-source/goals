@@ -36,7 +36,7 @@ Dos capas: variables de entorno y constantes de compilación que lee el código,
 |---|---|---|---|
 | `PORT` | `8787` | Puerto HTTP del servidor (`http.serve_with(PORT, …)` en loopback o `ANY_ADDR` según `GOALS_BIND`); también en `/api/system` (`SystemInfo.port`) y en el lanzador (`SERVER_PORT`, `HEALTH_URL`) | `main.blood:9`, `main.blood:main`; `desktop/goals_launcher.blood` |
 | `GOALS_BIND` | loopback | `any`/`0.0.0.0`/`1` expone la API en todas las interfaces; cualquier otro valor mantiene loopback | `main.blood:main` |
-| `APP_VERSION` | `"0.6.0"` | Versión que usan la app, `/api/system` (`SystemInfo.version`), `check_update()` y la herramienta de release (nombre del stage, zip y `VERSION`) | `domain.blood:APP_VERSION`; `main.blood:system_info`; `tools/release.blood:main` |
+| `APP_VERSION` | `"0.7.0"` | Versión que usan la app, `/api/system` (`SystemInfo.version`), `check_update()` y la herramienta de release (nombre del stage, zip y `VERSION`) | `domain.blood:APP_VERSION`; `main.blood:system_info`; `tools/release.blood:main` |
 | `UPDATE_REPO` | `getodevel-source/goals` | Repo GitHub del que se consulta la última release y se descargan zip y `SHA256SUMS.txt` | `domain.blood:UPDATE_REPO`, `gh_latest_tag`, `check_update` |
 | `Ticker` `tick_ms` | `15_000` | Cada 15 s corre `Ticker.tick()` → `domain.blood:check_due` (recordatorios y toasts) | `main.blood:main`, `main.blood:tick` |
 | `ACCENTS` | `["violet", "lilac", "gold", "green", "rose"]` | Acentos ofrecidos por los swatches de Configuración | `domain.blood:ACCENTS`, `accent_key` |

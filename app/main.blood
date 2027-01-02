@@ -240,6 +240,65 @@ priv fn clipboard_set(text: str) -> bool needs { std.sys.Process } {
     }
 }
 
+/// Ruta del avatar del usuario (128×128 RGBA crudo, 64 KiB).
+priv fn avatar_path() -> str needs { std.sys.Env, std.sys.Process } {
+    "${pumpum.domain.data_home()}/data/avatar.rgba"
+}
+
+/// Ruta del logo empaquetado (128×128 RGBA crudo, 64 KiB).
+priv fn logo_path() -> str needs { std.sys.Process } {
+    "${pumpum.domain.exe_dir()}/assets/logo-128.rgba"
+}
+
+/// Lee un RGBA 128×128 (65536 bytes); .None si falta o está incompleto.
+priv fn read_rgba_128(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? false) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 262_144) ?? std.bytes.Bytes.new()
+    if bytes.len() != 65_536u64 { return .None }
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+priv fn avatar_present() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    read_rgba_128(avatar_path()) is .Some(_)
+}
+
+/// Abre un selector de archivo y guarda la foto recortada en cuadrado a 128×128 RGBA.
+/// Devuelve 0 = ok, 2 = cancelado, 1 = error.
+priv fn pick_avatar() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let dir = "${pumpum.domain.data_home()}/data"
+    let made: Option<bool> = try { std.sys.Fs.make_dir_all(dir)?; true }
+    match made {
+        .Some(_) => (),
+        .None => return 1u8,
+    }
+    let dest = pumpum.domain.ps_single_quote(avatar_path())
+    let script = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $$dlg = New-Object System.Windows.Forms.OpenFileDialog; $$dlg.Title = 'Elegí tu foto de perfil'; $$dlg.Filter = 'Imágenes (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|Todos (*.*)|*.*'; if ($$dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 2 }; try { $$src = [System.Drawing.Image]::FromFile($$dlg.FileName); $$side = [Math]::Min($$src.Width, $$src.Height); $$sx = [int]((($$src.Width - $$side) / 2)); $$sy = [int]((($$src.Height - $$side) / 2)); $$bmp = New-Object System.Drawing.Bitmap 128, 128, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb); $$g = [System.Drawing.Graphics]::FromImage($$bmp); $$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality; $$g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality; $$g.DrawImage($$src, (New-Object System.Drawing.Rectangle 0,0,128,128), (New-Object System.Drawing.Rectangle $$sx,$$sy,$$side,$$side), [System.Drawing.GraphicsUnit]::Pixel); $$g.Dispose(); $$src.Dispose(); $$fs = [System.IO.File]::Create('${dest}'); for ($$y=0; $$y -lt 128; $$y++) { for ($$x=0; $$x -lt 128; $$x++) { $$c = $$bmp.GetPixel($$x,$$y); $$fs.WriteByte($$c.R); $$fs.WriteByte($$c.G); $$fs.WriteByte($$c.B); $$fs.WriteByte($$c.A) } }; $$fs.Close(); $$bmp.Dispose(); exit 0 } catch { exit 1 }"
+    let cmd = std.sys.Command {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", script],
+        cwd: "",
+        env: .None,
+        stdout: .Null,
+        stderr: .Null,
+        timeout_ns: 120_000_000_000,
+        raw_win_args: .None,
+    }
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(out) => match out.status {
+            .Code { code: c } => c,
+            _ => 1u8,
+        },
+        .Err(_) => 1u8,
+    }
+}
+
+priv fn remove_avatar() needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path = avatar_path()
+    if std.sys.Fs.exists(path) ?? false {
+        let _ = match (try std.sys.Fs.remove(path)) { .Ok(_) => (), .Err(_) => () }
+    }
+}
+
 /// Copia de los settings actuales para mutarlos antes de pasarlos a pumpum.domain.settings_save.
 priv fn settings_of(s: Model) -> pumpum.domain.Settings {
     pumpum.domain.Settings {
@@ -702,6 +761,8 @@ enum Msg {
     CfgWord { value: str }
     CfgYear { value: str }
     CfgPin { value: str }
+    CfgPickAvatar
+    CfgRemoveAvatar
     CfgSaveProfile
     CfgAutostart
     CfgPinToggle
@@ -838,6 +899,11 @@ struct Model {
     load_err: bool = false,
     ts_checked_hm: str = "",
     headless: bool = false,
+    logo_img: ui.ImageId = ui.ImageId.none(),
+    avatar_img: ui.ImageId = ui.ImageId.none(),
+    avatar_pending: bool = false,
+    avatar_present: bool = false,
+    images_synced: bool = false,
 }
 
 // ---------------- helpers UI ----------------
@@ -894,10 +960,12 @@ priv fn panel<M>(mut v: ui.View<M>, key: str, p: Pal, t: poraui.theme.Theme, str
             radius: 32.0,
             border_w: 1.0,
             border: .Some(poraui.ink(p.glass_border)),
+            hover_border: .Some(poraui.ink(poraui.core.with_alpha(p.accent, if p.dark { 0.38 } else { 0.24 }))),
             shadow_blur: 44.0,
             shadow_dy: 18.0,
             shadow_alpha: p.shadow_a,
             animate: true,
+            transition: .Curve(motion.SWIFT.enter),
         }
         v.rect("glass", ui.Box { w: .Fill, h: .Fill, style: v.style(st) })
         v.decorative()
@@ -971,12 +1039,15 @@ priv fn label<M>(mut v: ui.View<M>, key: str, value: str, t: poraui.theme.Theme,
 
 /// Píldora de filtro/segmented control con estado activo claro (acento suave + borde).
 priv fn seg_pill(mut v: ui.View<Msg>, key: str, text: str, active: bool, p: Pal, t: poraui.theme.Theme, move action: Msg) {
+    let sp = v.spring("seg-${key}", if active { 1.0 } else { 0.0 }, motion.SWIFT)
+    let sc = 0.95 + 0.05 * std.f32.clamp(sp, 0.0, 1.15)
     let st = ui.Style {
         bg: .Some(poraui.ink(if active { p.accent_soft } else { c(0x00000000) })),
         hover_bg: .Some(poraui.ink(if active { p.accent_soft } else { p.glass_soft })),
         radius: 999.0,
         border_w: 1.0,
         border: .Some(poraui.ink(if active { poraui.core.with_alpha(p.accent, 0.55) } else { p.line })),
+        scale: sc,
         animate: true,
         transition: .Curve(motion.SWIFT.enter),
     }
@@ -1054,25 +1125,40 @@ priv fn mini_icon_button(mut v: ui.View<Msg>, key: str, text: str, icon: poraui.
     v.describe(0, text)
 }
 
-priv fn brand_mark<M>(mut v: ui.View<M>, p: Pal, dim: bool) {
-    let st = ui.Style {
-        gradient: .Some(ui.Gradient {
-            from: poraui.ink(if dim { p.accent_deep } else { p.accent }),
-            to: poraui.ink(if dim { p.accent } else { p.accent2 }),
-            vertical: false,
-        }),
-        radius: 12.0,
-        shadow_blur: 18.0,
-        shadow_dy: 8.0,
-        shadow_alpha: 0.30,
-    }
-    v.col("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 38.0 }, align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
-        poraui.pora_icon(mut v, "spark", .Sparkles, 20.0, c(0xFFFFFFFF), "", 1.8)
+priv fn brand_mark<M>(mut v: ui.View<M>, p: Pal, dim: bool, img: ui.ImageId) {
+    if !img.is_none() {
+        let st = ui.Style {
+            radius: 12.0,
+            shadow_blur: 18.0,
+            shadow_dy: 8.0,
+            shadow_alpha: if dim { 0.34 } else { 0.26 },
+            clip_children: true,
+            fade_enter: true,
+            transition: .Curve(motion.SWIFT.enter),
+        }
+        v.row("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 38.0 }, align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
+            v.image("logo", ui.Size { w: 38.0, h: 38.0 }, img)
+        }
+    } else {
+        let st = ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: poraui.ink(if dim { p.accent_deep } else { p.accent }),
+                to: poraui.ink(if dim { p.accent } else { p.accent2 }),
+                vertical: false,
+            }),
+            radius: 12.0,
+            shadow_blur: 18.0,
+            shadow_dy: 8.0,
+            shadow_alpha: 0.30,
+        }
+        v.col("mark", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 38.0 }, align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
+            poraui.pora_icon(mut v, "spark", .Sparkles, 20.0, c(0xFFFFFFFF), "", 1.8)
+        }
     }
     v.decorative()
 }
 
-priv fn nav_item(mut v: ui.View<Msg>, i: u64, text: str, icon: poraui.theme.IconName, screen: Screen, active: bool, p: Pal, t: poraui.theme.Theme) {
+priv fn nav_item(mut v: ui.View<Msg>, i: u64, text: str, icon: poraui.theme.IconName, screen: Screen, active: bool, badge: u64, p: Pal, t: poraui.theme.Theme) {
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, gap: 0.0 }) { mut v =>
         let go: Msg = .Nav(screen)
         v.on_click(go)
@@ -1082,20 +1168,38 @@ priv fn nav_item(mut v: ui.View<Msg>, i: u64, text: str, icon: poraui.theme.Icon
             bg: .Some(poraui.ink(c(0x00000000))),
             hover_bg: .Some(poraui.ink(if active { c(0x00000000) } else { p.glass_soft })),
             radius: 16.0,
+            animate: true,
             transition: .Curve(motion.SWIFT.enter),
         }
         v.row("pill", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, gap: 12.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 12.0, bottom: 0.0 }, style: v.style(pill) }) { mut v =>
             poraui.pora_icon(mut v, "ico", icon, 20.0, if active { p.accent } else { p.ink2 }, "", 1.8)
             label(mut v, "lbl", text, t, 13.5, ui.FACE_MEDIUM, if active { p.accent_deep } else { p.ink2 })
+            if badge > 0u64 {
+                v.spacer("sp", .Fill, .Hug)
+                let b_spring = v.spring("nav-badge-${i}", 1.0, motion.POP)
+                let b_scale = 0.80 + 0.20 * std.f32.clamp(b_spring, 0.0, 1.2)
+                let a_badge = anim_u64(mut v, "nav-badge-n-${i}", badge, motion.SETTLE)
+                let badge_st = ui.Style {
+                    bg: .Some(poraui.ink(p.accent)),
+                    corners: .Capsule,
+                    scale: b_scale,
+                    animate: true,
+                    transition: .Curve(motion.POP.enter),
+                }
+                v.row("badge", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, pad: ui.Insets { left: 7.0, top: 0.0, right: 7.0, bottom: 0.0 }, style: v.style(badge_st) }) { mut v =>
+                    label(mut v, "n", "${a_badge}", t, 10.5, ui.FACE_SEMIBOLD, c(0xFFFFFFFF))
+                }
+            }
         }
     }
-    v.describe(if active { ui.SELECTED } else { 0u8 }, text)
+    let desc = if badge > 0u64 { "${text} (${badge} sin leer)" } else { text.clone() }
+    v.describe(if active { ui.SELECTED } else { 0u8 }, desc)
 }
 
 priv fn stat_card(mut v: ui.View<Msg>, key: str, p: Pal, t: poraui.theme.Theme, title: str, value: str, note: str, note_col: poraui.core.RgbaColor, move icon: poraui.theme.IconName, tone: poraui.core.RgbaColor, tone_soft: poraui.core.RgbaColor) {
     panel(mut v, key, p, t, true, 12.0, 4.0, false) { mut v =>
         v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-            v.col("ico", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(poraui.ink(tone_soft)), corners: .Circle }) }) { mut v =>
+            v.col("ico", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(poraui.ink(tone_soft)), radius: 9.0, animate: true, transition: .Curve(motion.SWIFT.enter) }) }) { mut v =>
                 poraui.pora_icon(mut v, "glyph", icon, 14.0, tone, "", 1.9)
             }
             v.decorative()
@@ -1287,7 +1391,7 @@ priv fn sidebar(s: Model, vw: f32, mut v: ui.View<Msg>) {
         style: v.style(side_st),
     }) { mut v =>
         v.row("brand", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets { left: 10.0, top: 4.0, right: 8.0, bottom: 14.0 } }) { mut v =>
-            brand_mark(mut v, p, t.is_dark())
+            brand_mark(mut v, p, t.is_dark(), s.logo_img)
             display(mut v, "brand-name", "Goals", t, 21.0, 26.0, p.ink)
         }
         label(mut v, "nav-label", "ESPACIO", t, 10.5, ui.FACE_SEMIBOLD, p.accent_deep)
@@ -1310,8 +1414,10 @@ priv fn sidebar(s: Model, vw: f32, mut v: ui.View<Msg>) {
                 let names: [str; 10] = ["Hoy", "Calendario", "Metas", "Hábitos", "Reset", "Visión", "Money", "Health", "Configuración", "Notificaciones"]
                 let icons: [poraui.theme.IconName; 10] = [.House, .CalendarDays, .Target, .CircleCheck, .Moon, .Image, .Wallet, .Heart, .SlidersHorizontal, .Bell]
                 let screens: [Screen; 10] = [.Hoy, .Calendario, .Metas, .Habitos, .Reset, .Vision, .Money, .Health, .Config, .Notifs]
+                let unread_nav = pumpum.domain.unread_count(s.data)
                 for i in 0..10u64 {
-                    nav_item(mut v, i, names[i], icons[i], screens[i], s.screen == screens[i], p, t)
+                    let badge = if screens[i] == .Notifs { unread_nav } else { 0u64 }
+                    nav_item(mut v, i, names[i], icons[i], screens[i], s.screen == screens[i], badge, p, t)
                 }
             }
         }
@@ -1338,15 +1444,28 @@ priv fn sidebar(s: Model, vw: f32, mut v: ui.View<Msg>) {
         if s.save_err { v.describe(0, "Reintentar guardar") }
         v.spacer("foot-gap2", .Hug, .Fixed { pt: 4.0 })
         let me_name = if s.data.settings.name.is_empty() { "Tu perfil" } else { s.data.settings.name.clone() }
-        v.row("me", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets { left: 10.0, top: 2.0, right: 8.0, bottom: 2.0 } }) { mut v =>
-            poraui.avatar(mut v, "me-av", me_name.clone(), t, poraui.Avatar { size: 36.0, color: .Accent })
+        let me_st = ui.Style {
+            bg: .Some(poraui.ink(c(0x00000000))),
+            hover_bg: .Some(poraui.ink(p.glass_soft)),
+            radius: 14.0,
+            animate: true,
+            transition: .Curve(motion.SWIFT.enter),
+        }
+        v.row("me", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, pad: ui.Insets { left: 10.0, top: 4.0, right: 8.0, bottom: 4.0 }, style: v.style(me_st) }) { mut v =>
+            let go: Msg = .Nav(.Config)
+            v.on_click(go)
+            let av_img: Option<ui.ImageId> = if s.avatar_img.is_none() { .None } else { .Some(s.avatar_img) }
+            let me_av_name = if s.data.settings.name.trim().is_empty() { pumpum.domain.initial_of(s.data.settings.name.clone()) } else { s.data.settings.name.clone() }
+            poraui.avatar(mut v, "me-av", me_av_name, t, poraui.Avatar { size: 38.0, color: .Accent, image: av_img })
             v.col("me-col", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
                 let a_level = anim_u64(mut v, "me-level", level, motion.SETTLE)
                 let a_points = anim_u64(mut v, "me-points", points, motion.SETTLE)
                 label(mut v, "me-name", me_name, t, 13.5, ui.FACE_SEMIBOLD, p.ink)
                 label(mut v, "me-sub", "Nivel ${a_level} · ${a_points} puntos", t, 11.5, ui.FACE_REGULAR, p.ink3)
             }
+            poraui.pora_icon(mut v, "me-chev", .ChevronRight, 14.0, p.ink3, "")
         }
+        v.describe(0, "Abrir perfil en Configuración")
     }
 }
 
@@ -1585,8 +1704,14 @@ priv fn draw_hoy(s: Model, mut v: ui.View<Msg>) {
         if onboarding {
             panel(mut v, "onboard", p, t, true, 16.0, 8.0, false) { mut v =>
                 v.row("onb-head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
-                    v.row("onb-ico", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(poraui.ink(p.accent_soft)), radius: 11.0 }) }) { mut v =>
-                        poraui.pora_icon(mut v, "glyph", .Sparkles, 17.0, p.accent_deep, "", 1.9)
+                    if !s.logo_img.is_none() {
+                        v.row("onb-ico", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { radius: 11.0, clip_children: true, shadow_blur: 12.0, shadow_dy: 5.0, shadow_alpha: 0.22 }) }) { mut v =>
+                            v.image("logo", ui.Size { w: 36.0, h: 36.0 }, s.logo_img)
+                        }
+                    } else {
+                        v.row("onb-ico", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(poraui.ink(p.accent_soft)), radius: 11.0 }) }) { mut v =>
+                            poraui.pora_icon(mut v, "glyph", .Sparkles, 17.0, p.accent_deep, "", 1.9)
+                        }
                     }
                     v.col("onb-txt", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
                         label(mut v, "onb-k", "PRIMEROS PASOS", t, 10.5, ui.FACE_SEMIBOLD, p.accent_deep)
@@ -3247,40 +3372,43 @@ priv fn draw_money(s: Model, mut v: ui.View<Msg>) {
 /// Vaso de agua clickeable: lleno con punto azul, vacío con borde translúcido y pop con spring.
 priv fn health_cup(mut v: ui.View<Msg>, key: str, idx: u64, full: bool, p: Pal) {
     let pop = v.spring("cup-${idx}", if full { 1.0 } else { 0.0 }, motion.POP)
-    let scale = 0.88 + 0.12 * pop
-    let st = if full {
-        ui.Style {
-            gradient: .Some(ui.Gradient { from: poraui.ink(p.info), to: poraui.ink(p.info_strong), vertical: false }),
-            hover_bg: .Some(poraui.ink(p.glass_strong)),
-            radius: 14.0,
-            border_w: 1.0,
-            border: .Some(poraui.ink(poraui.core.with_alpha(p.info, 0.55))),
-            shadow_blur: 12.0,
-            shadow_dy: 5.0,
-            shadow_alpha: 0.14,
-            scale: scale,
-            animate: true,
-            transition: .Curve(motion.POP.enter),
-        }
-    } else {
-        ui.Style {
-            bg: .Some(poraui.ink(p.glass_soft)),
-            hover_bg: .Some(poraui.ink(p.glass_strong)),
-            radius: 14.0,
-            border_w: 1.0,
-            border: .Some(poraui.ink(p.line_strong)),
-            scale: scale,
-            animate: true,
-            transition: .Curve(motion.POP.enter),
-        }
+    let fill = v.spring("cup-fill-${idx}", if full { 1.0 } else { 0.0 }, motion.SETTLE)
+    let scale = 0.90 + 0.10 * pop
+    let st = ui.Style {
+        bg: .Some(poraui.ink(p.glass_soft)),
+        hover_bg: .Some(poraui.ink(p.glass_strong)),
+        radius: 14.0,
+        border_w: if full { 1.2 } else { 1.0 },
+        border: .Some(poraui.ink(if full { poraui.core.with_alpha(p.info, 0.55) } else { p.line_strong })),
+        shadow_blur: if full { 12.0 } else { 0.0 },
+        shadow_dy: if full { 5.0 } else { 0.0 },
+        shadow_alpha: if full { 0.14 } else { 0.0 },
+        scale: scale,
+        animate: true,
+        transition: .Curve(motion.POP.enter),
     }
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, style: v.style(st) }) { mut v =>
         let go: Msg = .HealthCup(idx)
         v.on_click(go)
-        if full {
-            poraui.pora_icon(mut v, "chk", .Droplet, 20.0, if p.dark { c(0x100D1CFF) } else { c(0xFFFFFFFF) }, "", 2.0)
-        } else {
-            poraui.pora_icon(mut v, "drop", .Droplet, 17.0, p.ink3, "", 1.6)
+        v.col("water-wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
+            let lvl = std.f32.clamp(fill, 0.0, 1.0)
+            if lvl > 0.01 {
+                let hfill = std.f32.max(4.0, 44.0 * lvl)
+                let fill_st = ui.Style {
+                    gradient: .Some(ui.Gradient { from: poraui.ink(p.info), to: poraui.ink(p.info_strong), vertical: true }),
+                    radius: 10.0,
+                    animate: true,
+                    transition: .Curve(motion.SETTLE.enter),
+                }
+                v.rect("water", ui.Box { w: .Fill, h: .Fixed { pt: hfill }, style: v.style(fill_st) })
+            }
+        }
+        v.row("ico-layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if full {
+                poraui.pora_icon(mut v, "chk", .Droplet, 20.0, if p.dark { c(0x100D1CFF) } else { c(0xFFFFFFFF) }, "", 2.0)
+            } else {
+                poraui.pora_icon(mut v, "drop", .Droplet, 17.0, p.ink3, "", 1.6)
+            }
         }
     }
     v.describe(if full { ui.CHECKED } else { 0u8 }, "Vaso ${idx} de 8 de agua")
@@ -3714,26 +3842,23 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
                 v.spacer("g1", .Hug, .Fixed { pt: 8.0 })
-                v.row("profile-row", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
-                    let av_st = ui.Style {
-                        gradient: .Some(ui.Gradient {
-                            from: poraui.ink(p.accent),
-                            to: poraui.ink(p.accent2),
-                            vertical: false,
-                        }),
-                        corners: .Circle,
-                        shadow_blur: 16.0,
-                        shadow_dy: 6.0,
-                        shadow_alpha: 0.20,
-                    }
-                    v.row("av", ui.Box { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 46.0 }, align: .Center, justify: .Center, style: v.style(av_st) }) { mut v =>
-                        display(mut v, "init", pumpum.domain.initial_of(s.cfg_name.clone()), t, 19.0, 22.0, accent_fg(t.is_dark(), s.data.settings.accent.clone()))
+                v.row("profile-row", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+                    v.col("av-col", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        let av_img: Option<ui.ImageId> = if s.avatar_img.is_none() { .None } else { .Some(s.avatar_img) }
+                        poraui.avatar(mut v, "cfg-av", s.cfg_name.clone(), t, poraui.Avatar { size: 62.0, color: .Accent, image: av_img })
+                        v.row("av-actions", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                            poraui.button(mut v, "cfg-av-pick", if s.avatar_present { "Cambiar" } else { "Agregar foto" }, t, poraui.Button { variant: .Tertiary, size: .Sm, min_height: 28.0, icon: .Some(.Camera) }, .CfgPickAvatar)
+                            if s.avatar_present {
+                                poraui.button(mut v, "cfg-av-del", "Quitar", t, poraui.Button { variant: .Tertiary, size: .Sm, min_height: 28.0 }, .CfgRemoveAvatar)
+                            }
+                        }
                     }
                     v.col("name-field", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
                         cfg_field_label(mut v, "l-name", "NOMBRE", t, p)
                         poraui.input(mut v, "cfg-name", "Tu nombre", s.cfg_name, t, poraui.Input { min_height: 40.0 }) { move value => .CfgName { value: move value } }
                     }
                 }
+                label(mut v, "av-hint", "Foto opcional: se recorta en cuadrado y se guarda solo en esta compu.", t, 11.0, ui.FACE_REGULAR, p.ink3)
                 v.spacer("g2", .Hug, .Fixed { pt: 6.0 })
                 v.col("word-field", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
                     cfg_field_label(mut v, "l-word", "MI PALABRA PARA ${s.data.settings.year}", t, p)
@@ -3853,6 +3978,11 @@ priv fn draw_config(s: Model, mut v: ui.View<Msg>) {
             }
             panel(mut v, "cfg-about", p, t, true, 18.0, 2.0, false) { mut v =>
                 v.row("about-row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                    if !s.logo_img.is_none() {
+                        v.row("about-logo", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { radius: 10.0, clip_children: true, shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.18 }) }) { mut v =>
+                            v.image("logo", ui.Size { w: 36.0, h: 36.0 }, s.logo_img)
+                        }
+                    }
                     v.col("about-l", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
                         label(mut v, "about-t", "Acerca de Goals", t, 13.0, ui.FACE_SEMIBOLD, p.ink)
                         label(mut v, "about-s", "100% Blood + PoraUI + Lucide · datos locales y privados", t, 11.5, ui.FACE_REGULAR, p.ink3)
@@ -5004,6 +5134,28 @@ priv fn on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
         .CfgWord { value } => { s.cfg_word = value; s.cfg_msg = ""; s.cfg_err = false }
         .CfgYear { value } => { s.cfg_year = value; s.cfg_msg = ""; s.cfg_err = false }
         .CfgPin { value } => { s.cfg_pin = value; s.cfg_msg = ""; s.cfg_err = false }
+        .CfgPickAvatar => {
+            let code = pick_avatar()
+            if code == 0u8 {
+                s.avatar_present = true
+                s.avatar_pending = true
+                s.cfg_msg = "Foto de perfil actualizada"
+                s.cfg_err = false
+                toast_after(mut s, mut cmds, "ok", s.cfg_msg.clone())
+            } else if code != 2u8 {
+                s.cfg_msg = "No se pudo usar esa imagen (probá con PNG o JPG)"
+                s.cfg_err = true
+                toast_after(mut s, mut cmds, "err", s.cfg_msg.clone())
+            }
+        }
+        .CfgRemoveAvatar => {
+            remove_avatar()
+            s.avatar_present = false
+            s.avatar_pending = true
+            s.cfg_msg = "Foto de perfil eliminada"
+            s.cfg_err = false
+            toast_after(mut s, mut cmds, "ok", s.cfg_msg.clone())
+        }
         .CfgSaveProfile => {
             let raw_name = s.cfg_name.trim()
             let raw_word = s.cfg_word.trim()
@@ -5488,6 +5640,7 @@ pub fn main() -> u8 {
             load_err: load_err,
             save_err: false,
             headless: headless,
+            avatar_present: avatar_present(),
         }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
@@ -5505,6 +5658,48 @@ pub fn main() -> u8 {
                     if h != 0u64 {
                         let _ = ui.WindowHost.set_visible(h, 1u64)
                     }
+                }
+            }
+            // Sube el logo empaquetado y la foto de perfil (si existe) a la textura de la ventana.
+            if !model.images_synced || model.avatar_pending {
+                let logo_bytes = read_rgba_128(logo_path())
+                let avatar_bytes = read_rgba_128(avatar_path())
+                let logo_id = model.logo_img
+                let avatar_id = model.avatar_img
+                let ok = r.with_window(ui.app.MAIN, |mut w| {
+                    match logo_bytes {
+                        .Some(b) => {
+                            if logo_id.is_none() {
+                                logo_id = w.upload_image(b.view_of(), 128u64, 128u64)
+                            }
+                        },
+                        .None => (),
+                    }
+                    match avatar_bytes {
+                        .Some(b) => {
+                            if avatar_id.is_none() {
+                                avatar_id = w.upload_image(b.view_of(), 128u64, 128u64)
+                            } else {
+                                let rid = w.replace_image(avatar_id, b.view_of(), 128u64, 128u64)
+                                if rid.is_none() {
+                                    avatar_id = w.upload_image(b.view_of(), 128u64, 128u64)
+                                }
+                            }
+                        },
+                        .None => {
+                            if !avatar_id.is_none() {
+                                w.release_image(avatar_id)
+                                avatar_id = ui.ImageId.none()
+                            }
+                        },
+                    }
+                })
+                if ok {
+                    model.logo_img = logo_id
+                    model.avatar_img = avatar_id
+                    model.avatar_pending = false
+                    model.images_synced = true
+                    r.invalidate(ui.app.MAIN)
                 }
             }
         }

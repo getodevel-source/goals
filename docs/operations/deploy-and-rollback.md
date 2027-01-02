@@ -23,8 +23,8 @@ Goals no tiene servidor central ni CI: cada instalación es local y las releases
 ## Deploy (publicar una release)
 
 1. Actualizar la versión en los dos lugares que el repo mantiene sincronizados a mano:
-   - `domain.blood` (`pub const APP_VERSION: str = "0.6.0"`)
-   - `package.blood` (`version: "0.6.0"`)
+   - `domain.blood` (`pub const APP_VERSION: str = "0.7.0"`)
+   - `package.blood` (`version: "0.7.0"`)
 2. Correr la herramienta de release (`tools/release.blood`):
    ```powershell
    blood build pumpum.release.main -o .\release.exe

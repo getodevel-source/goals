@@ -4,6 +4,32 @@ All notable changes to Goals are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic
 versioning.
 
+## [0.7.0] — 2026-01-02
+
+### Added
+
+- **Foto de perfil / avatar**: en Configuración → Tu perfil se puede elegir una imagen
+  (PNG/JPG/BMP/GIF), se recorta en cuadrado y se guarda a 128×128 en `data/avatar.rgba`;
+  se muestra en el sidebar y en Configuración, con botones Cambiar/Quitar y fallback de
+  iniciales. El avatar del sidebar abre Configuración.
+- **Logo real dentro de la app**: el icono de Goals (montañas, sol y bandera) se empaqueta
+  como `assets/logo-128.rgba` y se dibuja en el sidebar, en el onboarding y en Acerca de,
+  reemplazando el icono genérico de destellos.
+- **Doop**: nuevo componente `BrandMark` con el logo real y `AvatarPhoto` con anillo y
+  slot de foto; frames del canvas actualizados con la marca real. Componentes del sistema
+  (Button, IconButton, Chip, FilterPill, NavItem, StatCard, Card, HabitCell, WaterCup,
+  TxRow, VisionTile, Switch, CategoryRow, HabitRow, MilestoneRow, MoodOption, PromptCard,
+  MiniStat, AccentSwatch) mejorados con transiciones, hover y estados activos.
+- **Animaciones y micro-interacciones**: badge animado de no leídas en el sidebar,
+  píldoras de filtro con spring, vasos de agua con llenado animado, borde de hover en
+  paneles, tiles de stat redondeados y avatar clickeable.
+- Instalaciones actualizadas reciben `licenses/` y limpian `data/updates/` tras aplicar
+  la actualización (el actualizador nuevo se ejercita de punta a punta desde v0.6.0).
+
+### Fixed
+
+- El avatar vacío del sidebar y Configuración usa la inicial `?` de forma consistente.
+
 ## [0.6.0] — 2026-01-02
 
 ### Added
@@ -84,6 +110,7 @@ versioning.
   status, persisted dark theme, bundled Fraunces TTF, 20 light/dark screenshots, and
   28 tests.
 
+[0.7.0]: https://github.com/getodevel-source/goals/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/getodevel-source/goals/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/getodevel-source/goals/releases/tag/v0.5.3
 [0.5.2]: https://github.com/getodevel-source/goals/releases/tag/v0.5.2

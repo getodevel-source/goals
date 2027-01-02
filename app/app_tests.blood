@@ -1025,3 +1025,29 @@ test "on: tareas, metas, validaciones, undo, confirmación y tema persistido" {
         }
     }
 }
+
+test "el avatar local 128x128 se detecta, lee y borra" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Stdio.Null } {
+        let td = std.r#test.TempDir.with_prefix("goals_app_avatar")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("GOALS_HOME", home)
+            assert !avatar_present()
+            let dir = "${home}/data"
+            let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+            let raw = std.bytes.Bytes.new()
+            for i in 0..65_536u64 { raw.push_byte((i % 251u64).to_u8()) }
+            let _ = match (try std.sys.Fs.write_atomic("${dir}/avatar.rgba", raw.view_of())) { .Ok(_) => true, .Err(_) => false }
+            assert avatar_present()
+            match read_rgba_128(avatar_path()) {
+                .Some(b) => assert b.len() == 65_536u64,
+                .None => assert false,
+            }
+            remove_avatar()
+            assert !avatar_present()
+            let _ = match (try std.sys.Fs.write_atomic("${dir}/avatar.rgba", b"\x00\x01")) { .Ok(_) => true, .Err(_) => false }
+            assert !avatar_present()
+        }
+    }
+}
